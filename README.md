@@ -75,6 +75,18 @@ seed:
 
 不同客户端只应用其协议支持的参数。下载器保存目录始终用客户端看到的路径。`data_path_mappings` 用于本机核对数据，`torrent_source.path_mappings` 只用于读取种子元数据，按最长目录前缀匹配。配置 `root` 时可直接指定挂载后的种子目录。远程模式支持 `webdav`、`ftp`、显式 TLS 的 `ftps`、`sftp` 和 `ssh`。FTP 是明文协议。SSH 使用密码或 `private_key_path`，主机公钥必须预先在 `known_hosts`（默认 ~/.ssh/known_hosts）中。WebDAV 和 FTPS 可用 `ca_file` 指定 PEM 根证书。SSH 模式只执行带路径转义的只读 cat 命令。
 
+### Docker 部署时如何填写地址和路径
+
+以 Transmission 为例，`url` 必须能从 **运行 ympt 的环境** 访问。下表中宿主机发布端口假设为 19091，下载器容器的内部端口为 9091。
+
+| 下载器 | ympt | 客户端 url 示例 | 种子文件怎么读 |
+|---|---|---|---|
+| 容器 | 宿主机 | `http://127.0.0.1:19091` | 下载器发布 `127.0.0.1:19091:9091`，将容器内种子路径映射到宿主机实际目录 |
+| 宿主机 | 容器 | `http://127.0.0.1:9091` | Linux 下 ympt 使用 `--network host`，将宿主机种子目录只读挂载到 ympt |
+| 容器 | 另一个容器 | `http://downloader:9091` | 加入同一个自定义网络，使用服务名和内部端口。把下载器的种子目录只读挂载到 ympt，无需发布 RPC 端口 |
+
+普通桥接网络中的 `127.0.0.1` 指向容器自身。双容器部署时，确认下载器允许来自 ympt 的连接，并将所用服务名加入 Transmission 的 RPC 主机白名单。保留 RPC 认证。qBittorrent 使用 WebAPI 导出时无需共享种子目录。
+
 ### 在 Docker 中读取 Transmission 的种子
 
 先看 Transmission RPC 返回的 `torrentFile`。假设其目录是 `/config/Torrents`，同一目录只读挂载到 ympt 容器的 `/mnt/种子 files`，在对应客户端下填写以下配置。

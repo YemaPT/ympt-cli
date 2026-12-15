@@ -128,3 +128,29 @@ YMPT_IMAGE=ympt:0.1.0-arm64 YMPT_TRANSMISSION=/usr/bin/transmission-daemon pytho
 本轮在 macOS 通过独立 Colima Linux 虚拟机运行容器，另用临时 SSH 转发连接宿主机下载器和模拟服务。只读挂载元数据，下载内容始终留在宿主机。故意写错目录大小写时，配置检查退出 1，执行退出 3，没有申请下载凭证或添加任务。补上精确的目录映射后，最长前缀匹配生效，两个任务均完成，保存目录不变，下载字节数均为零。
 
 另在该虚拟机中用临时 OpenSSH 服务分别验证 Docker + SSH 和 Docker + SFTP。两组使用模拟站点与真实 Transmission，均未挂载种子和下载目录。错误远程目录阻止添加，修正后均通过。上述跨主机转发和远程服务由临时环境提供，不包含在原生 Linux 挂载测试脚本内。
+
+### 2026-12-16 三种 Docker 部署
+
+在 Ubuntu 24.04 ARM64、Docker 29.5.2 和 Transmission 4.0.5 下使用本地模拟站点复测，三项全部通过。
+
+| 用例 | 下载器 | ympt | 实际 RPC 连接 |
+|---|---|---|---|
+| test_host_cli | 容器 | Linux 宿主机 | 发布到宿主机回环地址的随机端口 |
+| test_mount | Linux 宿主机 | 容器 | host 网络和回环地址 |
+| test_separate_containers | 容器 | 独立容器 | 自定义 bridge 网络内的 downloader:9091，断言无发布端口 |
+
+每项使用独立目录，先故意配置错误路径，再校验正确映射、预演、实际添加和无缓存检查。检查两个哈希、原始保存目录、100% 完成状态、零下载字节以及文件内容。双容器场景中测试程序直接通过 Linux 网桥 IP 核对下载器状态，ympt 通过 Docker DNS 连接。
+
+要运行全部三项，在 Linux 原生 Docker 上提供包含 `transmission-daemon` 的测试镜像。脚本直接调用该程序，并以当前用户运行。以下命令可在已安装 Transmission 的 Ubuntu ARM64 主机上临时制作本轮所用的本地测试镜像。
+
+```sh
+rootfs=$(mktemp -d)
+mkdir -m 1777 "$rootfs/tmp"
+cp -L --parents /usr/bin/transmission-daemon $(ldd /usr/bin/transmission-daemon | grep -o '/[^ ]*') "$rootfs"
+tar -C "$rootfs" -cf - . | docker import - tr-test:4
+YMPT_BIN=dist/ympt-aarch64-unknown-linux-musl YMPT_IMAGE=ympt:0.1.0-arm64 \
+  YMPT_TRANSMISSION=/usr/bin/transmission-daemon YMPT_TR_IMAGE=tr-test:4 \
+  python3 tests/docker_paths.py -v
+```
+
+省略 YMPT_TR_IMAGE 会跳过下载器在容器内的两项测试。测试下载器使用临时配置，未启用认证，仅用于隔离测试。

@@ -291,7 +291,8 @@ class TestCLI(unittest.TestCase):
             YEMAPT_AUTH_KEY=SECRET,
             NO_PROXY="127.0.0.1,localhost",
         )
-        s = self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        bind = getattr(self, "api_bind", "127.0.0.1")
+        s = self.s = http.server.ThreadingHTTPServer((bind, 0), Handler)
         self.addCleanup(s.server_close)
         self.addCleanup(s.shutdown)
         threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
@@ -300,7 +301,7 @@ class TestCLI(unittest.TestCase):
         s.tasks, s.trackers, s.calls = [task()], {}, Counter()
         s.version, s.filename = b"2.11.0", "sample.dat"
         s.requests, s.queries = [], []
-        self.url = f"http://127.0.0.1:{s.server_port}"
+        self.url = f"http://{bind}:{s.server_port}"
         self.cfg = {
             "yemapt": {
                 "host": self.url,
@@ -716,14 +717,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(report["summary"]["failed"], 1)
         self.assertEqual(self.s.calls["add"], 1)
 
-    @contextlib.contextmanager
-    def transmission(self):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        root = self.home / "tr"
-        root.mkdir()
-        url = f"http://127.0.0.1:{port}"
+    def transmission_rpc(self, url):
         session = ""
 
         def rpc(method, **args):
@@ -771,6 +765,17 @@ class TestCLI(unittest.TestCase):
                 ],
             )["torrents"]
 
+        return ready, rpc, torrents
+
+    @contextlib.contextmanager
+    def transmission(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        root = self.home / "tr"
+        root.mkdir()
+        url = f"http://127.0.0.1:{port}"
+        ready, rpc, torrents = self.transmission_rpc(url)
         cmd = [
             os.environ["YMPT_TRANSMISSION"],
             "-f",
