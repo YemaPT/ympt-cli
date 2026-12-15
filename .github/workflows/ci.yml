@@ -1,0 +1,36 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - run: python tests/integration.py -v
+      - if: runner.os == 'Linux'
+        run: |
+          python -m pip install asyncssh pyftpdlib pyopenssl pexpect
+          python tests/remote.py -v
+          python tests/interactive.py -v
+          sudo apt-get update
+          sudo apt-get install -y transmission-daemon
+          YMPT_TRANSMISSION=$(command -v transmission-daemon) python tests/integration.py TestCLI.test_transmission_real
+          sh -n install.sh
+          sh tests/install.sh
+          python tests/benchmark.py
+          docker compose config -q

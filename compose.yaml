@@ -1,0 +1,10 @@
+services:
+  ympt:
+    image: ghcr.io/yemapt/ympt:latest
+    build: .
+    restart: unless-stopped
+    command: ["daemon"]
+    stop_grace_period: 2m
+    volumes:
+      - ./ympt-data:/root/.ympt
+      # - /volume1/docker/transmission/config/torrents:/tr-torrents:ro

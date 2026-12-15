@@ -1,0 +1,47 @@
+[package]
+name = "ympt"
+version = "0.1.0"
+edition = "2024"
+description = "YemaPT 辅种与定时巡检"
+repository = "https://github.com/YemaPT/ympt"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version="0.4", default-features=false, features=["clock"] }
+clap = { version="4", features=["derive","env"] }
+dialoguer = {version="0.12",default-features=false,features=["password"]}
+hex = "0.4"
+reqwest = {version="0.12",default-features=false,features=["blocking","cookies","json","multipart","rustls-tls","socks"]}
+roxmltree = "0.21"
+rusqlite = { version="0.37", features=["bundled"] }
+russh = {version="0.66",default-features=false,features=["ring","rsa"]}
+russh-sftp = "2"
+self-replace = "1"
+semver = "1"
+serde = { version="1",features=["derive"] }
+serde_json = "1"
+serde_path_to_error = "0.1"
+serde-saphyr = "3"
+sha1 = "0.11"
+sha2 = "0.11"
+suppaftp = {version="7",features=["rustls"]}
+tempfile = "3"
+tokio = {version="1",features=["rt","time","io-util","net"]}
+webpki-roots = "1"
+
+[target.'cfg(windows)'.dependencies]
+ctrlc = "3"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
+[profile.release]
+lto = "thin"
+strip = true
+opt-level = "s"
+panic = "abort"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"

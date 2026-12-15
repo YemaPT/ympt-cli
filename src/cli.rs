@@ -1,0 +1,151 @@
+use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser)]
+#[command(version, about, disable_help_subcommand = true)]
+pub struct Cli {
+    #[arg(long, env = "YMPT_HOME", global = true)]
+    pub home: Option<PathBuf>,
+    #[arg(short, long, global = true)]
+    pub config: Option<PathBuf>,
+    #[arg(long, global = true, help = "输出机器可读的 JSON")]
+    pub json: bool,
+    #[arg(short, long, global = true)]
+    pub quiet: bool,
+    #[arg(short,long,global=true,action=clap::ArgAction::Count)]
+    pub verbose: u8,
+    #[arg(long,global=true,default_value="auto",value_parser=["auto","always","never"])]
+    pub color: String,
+    #[command(subcommand)]
+    pub command: Command,
+}
+#[derive(Subcommand)]
+pub enum Command {
+    /// 扫描、跨站辅种与账号切换
+    Seed(SeedArgs),
+    /// 按配置定期执行，支持热加载
+    Daemon {
+        #[arg(long)]
+        once_now: bool,
+        #[arg(long, hide = true)]
+        health: bool,
+    },
+    /// 查看生效配置和路径（默认脱敏）
+    Config {
+        #[arg(long)]
+        reveal: bool,
+        #[command(subcommand)]
+        action: Option<ConfigCmd>,
+    },
+    /// 统计或清理三级缓存
+    Cache {
+        #[command(subcommand)]
+        action: Option<CacheCmd>,
+    },
+    /// 检查或安装新版本
+    Upgrade(UpgradeArgs),
+}
+#[derive(Subcommand)]
+pub enum ConfigCmd {
+    /// 交互初始化、生成模板或迁移 Python yema
+    Init(Init),
+    /// 校验配置并验证站点、下载器和文件访问
+    Check {
+        #[arg(long)]
+        offline: bool,
+        #[arg(long, value_delimiter = ',')]
+        client: Vec<String>,
+    },
+}
+#[derive(Args, Default)]
+pub struct Init {
+    #[arg(long, conflicts_with = "from_legacy")]
+    pub template: bool,
+    #[arg(long, requires = "template")]
+    pub full: bool,
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    #[arg(long,num_args=0..=1,default_missing_value="~/.yema")]
+    pub from_legacy: Option<String>,
+}
+#[derive(Subcommand)]
+pub enum CacheCmd {
+    /// 默认清理过期与孤儿记录并整理数据库
+    #[command(group(clap::ArgGroup::new("scope").args(["all","pt","pt_miss"])))]
+    Clear {
+        #[arg(long)]
+        all: bool,
+        #[arg(long)]
+        pt: bool,
+        #[arg(long)]
+        pt_miss: bool,
+    },
+}
+#[derive(Args)]
+pub struct UpgradeArgs {
+    #[arg(long)]
+    pub check: bool,
+    #[arg(long)]
+    pub version: Option<String>,
+    #[arg(long)]
+    pub mirror: Option<String>,
+    #[arg(short, long)]
+    pub yes: bool,
+    #[arg(long)]
+    pub force: bool,
+}
+#[derive(Subcommand, Clone)]
+pub enum SeedCmd {
+    /// 只读核查收录和归属，不下载目标种子
+    Check {
+        #[arg(long,default_value="all",value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete"])]
+        filter: String,
+    },
+}
+#[derive(Args, Clone, Default)]
+pub struct SeedArgs {
+    #[command(subcommand)]
+    pub action: Option<SeedCmd>,
+    #[arg(short = 'n', long)]
+    pub dry_run: bool,
+    #[arg(short, long)]
+    pub yes: bool,
+    #[arg(long,default_value="all",value_parser=["all","cross-seed","takeover"])]
+    pub mode: String,
+    #[arg(long)]
+    pub limit: Option<usize>,
+    #[arg(long, global = true, value_delimiter = ',')]
+    pub client: Vec<String>,
+    #[arg(long, global = true)]
+    pub tracker: Option<String>,
+    #[arg(long,global=true,value_delimiter=',',value_parser=parse_hash)]
+    pub info_hash: Vec<String>,
+    #[arg(long, global = true)]
+    pub refresh: bool,
+    #[arg(short,long,global=true,default_value="table",value_parser=["table","json"])]
+    pub output: String,
+    #[arg(long, global = true)]
+    pub no_cache: bool,
+    #[arg(long)]
+    pub category: Option<String>,
+    #[arg(long)]
+    pub up_limit: Option<String>,
+}
+fn parse_hash(s: &str) -> Result<String, String> {
+    if crate::domain::valid_hash(s) {
+        Ok(s.to_lowercase())
+    } else {
+        Err("info_hash 应为 40 位十六进制".into())
+    }
+}
+impl SeedArgs {
+    pub fn preview(&self) -> bool {
+        self.action.is_some() || self.dry_run
+    }
+    pub fn filter(&self) -> &str {
+        match &self.action {
+            Some(SeedCmd::Check { filter }) => filter,
+            None => "all",
+        }
+    }
+}

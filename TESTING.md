@@ -1,0 +1,64 @@
+# ympt 验收与复测
+
+所有命令从仓库根目录运行。日常使用只需 ympt 可执行文件。开发需要稳定版 Rust 和系统 C 编译工具。Python 3.12 及以上用于 CLI 黑盒测试。
+
+## 运行基础测试
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
+export YMPT_BIN=target/release/ympt
+python3 tests/integration.py -v
+python3 tests/benchmark.py
+sh tests/install.sh
+```
+
+未指定 `YMPT_BIN` 时默认使用 `target/debug/ympt`，Windows 自动添加 .exe。基础测试创建临时目录、假密钥、HTTP 回环服务和 SQLite 库。每次重新启动二进制，断言退出码、stdout 的 JSON 及 stderr 脱敏。它不依赖个人下载器或站点账号。
+
+- Rust 测试覆盖命令定义、分片摘要、Bencode 结构与路径、归属、布局、配置、缓存淘汰和升级。Unix 升级测试在临时目录内运行测试程序的副本，验证错误摘要、错误版本与成功替换。
+- 集成测试覆盖配置合并、环境变量、密钥文件、迁移、三层缓存、101 个哈希分批、回调、账号保护、部分失败、超时重试、失效 ID、只读预演、布局不匹配、接管、退出码和信号。四个真实客户端用例需要下方环境变量，Unix 信号测试在 Windows 上自动跳过。
+- 性能用例预填 10,000 条完种任务的三级缓存，站点结果均为未收录。断言只读取一次任务列表，没有逐条读取分片、Tracker、文件树或重新查询收录。计时包含 CLI 启动和模拟服务响应，不含预填数据库。
+- 安装测试使用本地 curl 替身，验证镜像 URL、原始来源摘要、安装结果，以及摘要格式错误或内容不匹配时保留旧文件。
+
+## 真实下载器
+
+将以下变量设为本机相应的程序路径后重新运行 `python3 tests/integration.py -v`。可以只设一个。每个用例启动独立进程、临时配置和合成数据，测试结束后关闭。建议在隔离的测试机上运行。qBittorrent 用例需要支持独立 profile 和自动确认启动提示的版本，图形版本还需要桌面会话。
+
+| 变量 | 本次实测版本 | 验证内容 |
+| --- | --- | --- |
+| `YMPT_QB` | qBittorrent 5.2.3 | 完种、分类、标签、限速、关闭 Auto TMM、保护名单、替换与原地接管、文件及目录改名后重校验 |
+| `YMPT_TRANSMISSION` | transmission-daemon 4.1.5 | 会话协商、读取 torrentFile、添加、标签、限速、两种接管 |
+| `YMPT_DELUGE` | 包含 deluged 和 deluge-web 的目录，2.2.0 | WebUI 登录、连接 daemon、Label、暂停添加、两种接管 |
+| `YMPT_RTORRENT` | rTorrent 0.16.29 | Unix SCGI、会话文件、添加、分类标签、插入新 Tracker 并禁用旧地址 |
+
+测试文件使用 1 KiB 合成内容，检查操作后原文件内容不变。YemaPT OpenAPI 由本地 HTTP 服务模拟，测试密钥和签名均无效。未在生产站点登录、下载或上报做种。旧版 qBittorrent 使用协议模拟，Transmission 3 未在本机实测。
+
+## 文件服务与交互
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install asyncssh pyftpdlib pyopenssl pexpect
+python tests/remote.py -v
+python tests/interactive.py -v
+```
+
+回环服务器覆盖 FTP、显式 FTPS、SSH 与 SFTP，包括测试 CA、主机密钥、认证和连接复用。WebDAV 读取由基础集成测试覆盖。交互用例通过伪终端运行初始化向导和确认提示，验证用户 ID、密钥不回显、跳过与确认分支。上述附加依赖仅用于开发环境。
+
+## 容器与发布
+
+```sh
+docker compose config -q
+docker compose build
+sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
+```
+
+最后一项使用与 Docker 引擎架构一致的静态 Linux 二进制。x86_64 机器需要换成对应的路径。测试从 Dockerfile 的 scratch 阶段组装发布镜像，断言镜像体积小于 10 MB，关闭网络，验证版本、自动生成模板、离线体检、未配置时待机和 SIGTERM 退出。临时容器、数据卷与测试镜像会清理。
+
+## 本机记录
+
+2026-12-15 在 Apple Silicon macOS 上，Rust 11 项、CLI 集成 24 项（含上述四种真实客户端）、远程文件服务 4 项、终端交互 1 项及万条热缓存测试均通过。热缓存示例用时约 0.11 秒，实际时间取决于硬件、网络和缓存状态。macOS Intel 版本还通过了转译环境中的基础集成测试。Linux 两种架构产物经文件检查为静态 ELF，Windows x64 GNU 产物为 PE32+。Windows 未做本机运行验证。
+
+发布流程还需要仓库权限和匹配版本的标签。未上传 Release 或 GHCR，默认仓库名沿用设计稿的 `YemaPT/ympt`。发布到其他位置请设置 `upgrade.repo`、安装脚本的 `YMPT_REPO` 及 Compose 镜像名。

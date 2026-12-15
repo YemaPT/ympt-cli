@@ -1,0 +1,11 @@
+/target
+.env
+*.db*
+/config.yaml
+
+__pycache__/
+ympt-data/
+dist/
+
+.venv/
+.ruff_cache/

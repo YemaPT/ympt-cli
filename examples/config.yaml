@@ -1,0 +1,25 @@
+# ympt 入门配置。填写后运行 ympt config check 和 ympt seed -n
+yemapt:
+  # 个人中心 → 安全设置 → API Auth Key，无需 Bearer
+  auth_key: "${YEMAPT_AUTH_KEY}"
+  # expected_user_id: 2048
+
+clients:
+  - id: qb-nas
+    type: qbittorrent
+    url: "http://127.0.0.1:8080"
+    username: admin
+    password: "${QB_NAS_PASSWORD}"
+
+seed:
+  policy:
+    # 确认异号任务可被替换后再开启接管
+    enable_takeover: false
+    category: yemapt
+    tags: [yemapt]
+    upload_limit: "0"
+    layout_mismatch_policy: auto_rename
+
+daemon:
+  tasks:
+    seed: {enabled: true, interval: 1h, jitter: 45s, run_on_start: true}

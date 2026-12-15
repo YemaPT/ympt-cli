@@ -1,0 +1,307 @@
+# ==============================================================================
+# ympt 完整配置文件参考 (YAML 1.2)
+# 默认位置: ~/.ympt/config.yaml
+# 速率单位: B/s, KB/s, MB/s, KiB/s, MiB/s ("0" 或 0 表示不限速)
+# 容量单位: B, KB, MB, GB, TB, KiB, MiB, GiB, TiB
+# 时长单位: ms, s, m, h, d ("0" 表示不过期/不限制)
+# 支持环境变量插值: "${ENV_VAR}" 或 "${ENV_VAR:-default_value}"
+# ==============================================================================
+
+yemapt:
+  # 站点基础地址
+  host: "https://www.yemapt.org"
+  # 个人中心 -> 安全设置 -> API Auth Key (保留 yema_ 前缀)
+  auth_key: "${YEMAPT_AUTH_KEY}"
+  # 或者从外部文件读取密钥（适合 Docker Secrets，与 auth_key 二选一）
+  # auth_key_file: "/run/secrets/yemapt_auth_key"
+
+  # [可选安全锁] 预期绑定的 YemaPT 数字用户 ID；若 AuthKey 对应账号与此不一致则拒绝执行，防止配错大小号
+  # expected_user_id: 2048
+
+  # 批量查询 piecesHash 的单批上限 (服务端硬上限为 100)
+  batch_size: 100
+  # 站点 API 请求速率限制（每秒请求数）与种子下载并发度
+  rate_limit_rps: 5
+  download_concurrency: 2
+  timeout: "20s"
+  max_retries: 3
+  retry_backoff: "1s"
+  # 可选 HTTP / HTTPS / SOCKS5 代理
+  # proxy: "socks5h://127.0.0.1:1080"
+  # 自定义 User-Agent（默认 "ympt/<version>"，符合站点 OpenApiAccessFilter 规范）
+  # user_agent: "ympt/0.1.0"
+
+
+# ==============================================================================
+# 数据存储与三层缓存配置（默认持久化在 ~/.ympt/data.db）
+# ==============================================================================
+cache:
+  enabled: true
+  # 存储引擎: "sqlite" (默认持久化 WAL 模式) | "memory" (仅当次运行内存去重，不落盘)
+  backend: "sqlite"
+  # 运行数据与缓存数据库文件路径
+  path: "~/.ympt/data.db"
+  # 数据库空间与条目软上限，超限时自动按过期时间与 LRU 淘汰
+  max_size_mb: 256
+  max_entries: 500000
+  # 每次运行结束是否自动清理已过期条目
+  auto_prune: true
+
+  # L1: 本地种子 info_hash -> pieces_hash 缓存
+  local_pieces:
+    enabled: true
+    # info.pieces 在密码学上不可变，默认 "0" 永久有效；也可设为 "180d"
+    ttl: "0"
+    # 超过多久未在任何下载器中见到的孤儿 info_hash 自动清理
+    prune_orphans_after: "60d"
+
+  # L2: YemaPT 站点 pieces_hash -> torrent_id 查询结果缓存
+  pt_pieces:
+    enabled: true
+    # 站点已收录 (Hit) 的缓存有效期
+    hit_ttl: "30d"
+    # 站点未收录 (Miss) 的负缓存有效期（设为 "0" 则每次重查未收录种子；定时任务推荐 "2h" ~ "12h"）
+    miss_ttl: "6h"
+    # 是否启用未收录负缓存
+    negative_cache: true
+    # 当命中的缓存 torrent_id 在下载时提示“种子不存在”（如站内删种重发）时，自动穿透重查并自愈更新
+    auto_refresh_on_stale_id: true
+
+  # L3: 下载器种子 Tracker URL 列表缓存（仅对列表接口不直接内联返回 Tracker 的客户端生效）
+  client_trackers:
+    enabled: true
+    ttl: "30m"
+
+
+# ==============================================================================
+# `ympt seed` 子命令全局配置（可在下方任意 clients[].seed 中按客户端局部覆盖）
+# ==============================================================================
+seed:
+  # 1. 源种扫描过滤规则
+  filter:
+    # 强制只扫描 100% 下载完成的种子（强烈建议保持 true，防止未完种免校验导致坏块上传）
+    only_completed: true
+    # 排除处于异常、校验中或移动中的客户端状态
+    exclude_states:
+      - "error"
+      - "missingFiles"
+      - "moving"
+      - "allocating"
+      - "checkingDL"
+      - "checkingUP"
+
+    # 来源 Tracker 过滤（匹配域名、URL 关键字或内置站点别名如 mteam / hhanclub / btschool）
+    include_trackers: []
+    exclude_trackers: []
+
+    # 来源分类 / 来源标签 / 本地保存目录黑白名单
+    include_categories: []
+    exclude_categories:
+      - "temp"
+      - "private-no-cross"
+    include_tags: []
+    exclude_tags:
+      - "no-ympt"
+    include_paths: []
+    exclude_paths:
+      - "/downloads/incomplete"
+
+    # 种子体积与稳定度门槛（过滤极小碎片种，或刚下完仍在自动整理脚本移动中的新种）
+    min_size: "50MiB"
+    # max_size: "2TiB"
+    min_seeding_time: "1m"
+
+  # 2. 做种注入与异号接管全局默认策略
+  policy:
+    # 是否开启【跨站新增辅种】（外站有、本站也有且未在本站做种 -> 新增本站做种）
+    enable_cross_seed: true
+    # 是否开启【异号接管做种】（本地已有本站种，但 Tracker uid 不是当前账号 -> 转为当前账号做种）
+    enable_takeover: true
+
+    # 异号接管执行模式:
+    # - "replace": (默认推荐) 先安全移除异号旧任务(保留本地数据文件)，再按完整策略添加本号新种
+    # - "update_tracker": 若新旧 info_hash 一致，原地替换 Tracker URL 并补齐标签/限速(保留原统计)；不一致回退 replace
+    takeover_mode: "replace"
+    # [可选] 异号保护白名单：列表中的 YemaPT 用户 ID 不会被接管（适合家庭共用 NAS 保护家人保种账号）
+    ignore_foreign_users: []
+    # [可选] 仅接管列表中的指定旧账号 ID（留空表示接管除白名单外的所有异号）
+    only_takeover_users: []
+
+    # --- 标签与类目配置 ---
+    # 为新种子设置的类目/分类；支持固定字符串如 "yemapt"，或模板 "{source_category}" 继承源种类目
+    category: "yemapt"
+    # 若类目在下载器中不存在，是否自动创建
+    auto_create_category: true
+    # qBittorrent 自动种子管理模式（辅种必须默认 false，防止 qB 按分类默认路径把文件移走！）
+    auto_tmm: false
+
+    # 统一附加的标签列表（qB 写入 tags；Transmission 写入 labels；Deluge/rTorrent 按映射规则写入）
+    tags:
+      - "yemapt"
+    # 是否同时继承源种子的原有标签
+    inherit_source_tags: false
+    # 按动作类型额外附加的场景标签（便于在下载器中区分跨站新增辅种与异号接管）
+    cross_seed_extra_tags:
+      - "cross-seed"
+    takeover_extra_tags:
+      - "takeover"
+
+    # --- 上传/下载速率与做种达标限制 ---
+    # 单种上传限速（例如 "20MiB/s"；0 或 "0" 表示不限速）
+    upload_limit: "0"
+    # 单种下载限速（辅种安全兜底！例如设为 "200KiB/s"，万一重校验缺失极小 NFO 文件时防止跑满下行偷跑流量）
+    download_limit: "200KiB/s"
+    # 分享率上限（-2.0 跟随客户端全局设置，-1.0 不限制，正浮点数如 5.0 表示达到 5.0 停止）
+    ratio_limit: -2.0
+    # 做种时长上限（如 "720h"，"-1" 不限制，"-2" 跟随客户端全局设置）
+    seeding_time_limit: "-2"
+    # 无活动做种时长上限（如 "168h"，"-1" 不限制，"-2" 跟随客户端全局设置）
+    inactive_seeding_time_limit: "-2"
+    # Transmission 专属带宽优先级 (-1 低, 0 正常, 1 高) 与全局限速遵循开关
+    bandwidth_priority: 0
+    honors_session_limits: true
+
+    # --- 免校验、目录布局与注入节流安全策略 ---
+    # 免校验策略:
+    # - "auto": (强烈推荐) 自动比对源种与新种文件树，100% 匹配时开启免校验；不匹配按 layout_mismatch_policy 处理
+    # - "always": 强制跳过校验
+    # - "never": 始终由下载器完整校验一遍本地文件后再做种
+    skip_checking: "auto"
+
+    # 当检测到本地文件/目录被改名导致与新种 info.name 不一致时的处理策略:
+    # - "auto_rename": (qBittorrent 支持) 暂停添加后自动调用 renameFolder/renameFile 对齐磁盘文件名再开种
+    # - "recheck_paused": 以暂停+校验模式安全添加，不盲目直连
+    # - "skip": 跳过该种子并在报告中标记 mismatch
+    layout_mismatch_policy: "auto_rename"
+
+    # 内容布局 ("original" | "subfolder" | "no_subfolder")
+    content_layout: "original"
+    # 是否始终以暂停状态添加新种子（人工抽检后再在客户端批量开始）
+    add_paused: false
+    sequential_download: false
+    first_last_piece_prio: false
+
+    # 单次运行最多新增/接管多少个种子（0 为不限制；首次万种入库可设为 200 分批平滑注入）
+    max_add_per_run: 0
+    # 连续注入两个种子之间的间隔时间，保护客户端与 Tracker
+    add_interval: "200ms"
+
+
+# ==============================================================================
+# `ympt daemon` 顶层统一守护进程配置
+# ==============================================================================
+daemon:
+  # 单实例运行互斥锁文件
+  pid_file: "~/.ympt/ympt.pid"
+  # 由守护进程统一调度的周期性任务列表（当前调度 seed，未来可扩展其他子任务）
+  tasks:
+    seed:
+      enabled: true
+      interval: "1h"
+      jitter: "45s"
+      run_on_start: true
+
+
+# ==============================================================================
+# BT 下载客户端实例列表（支持同时配置任意多个同类型或异构客户端）
+# ==============================================================================
+clients:
+  # 示例 1：本地 NAS 主力 qBittorrent (自适应兼容 v4.x / v5.x)
+  - id: "qb-nas"
+    name: "群晖主力 qBittorrent"
+    type: "qbittorrent"
+    enabled: true
+    url: "http://192.168.1.10:8080"
+    username: "admin"
+    password: "${QB_NAS_PASSWORD}"
+    tls_skip_verify: false
+    timeout: "15s"
+    # qBittorrent 默认直接走 WebAPI 获取 pieceHashes，无需挂载文件系统
+    torrent_source:
+      mode: "api"
+    # 针对家用宽带小上行局部覆盖全局 seed 策略
+    seed:
+      policy:
+        category: "yemapt-保种"
+        tags: ["yemapt", "nas"]
+        upload_limit: "10MiB/s"
+
+  # 示例 2：Docker 容器内运行的 Transmission 4.x（本地宿主机目录映射读取 .torrent）
+  - id: "tr-docker"
+    name: "NAS 归档 Transmission"
+    type: "transmission"
+    enabled: true
+    url: "http://192.168.1.10:9091"
+    username: "tradmin"
+    password: "${TR_PASSWORD}"
+    torrent_source:
+      mode: "local"
+      # Transmission RPC 返回容器内路径 /config/torrents/xxx.torrent，映射到宿主机路径读取
+      path_mappings:
+        - from: "/config"
+          to: "/volume1/docker/transmission/config"
+    seed:
+      policy:
+        tags: ["yemapt", "archive"]
+        bandwidth_priority: -1
+
+  # 示例 3：远端欧洲 Seedbox 盒子上的 Deluge 2.x（通过 SFTP 连接池并发读取 state 种子文件）
+  - id: "deluge-box"
+    name: "荷兰刷流盒子 Deluge"
+    type: "deluge"
+    enabled: false
+    url: "https://box.example.com/deluge"
+    password: "${DELUGE_WEB_PASSWORD}"
+    torrent_source:
+      mode: "sftp"
+      host: "box.example.com"
+      port: 22
+      username: "seeduser"
+      private_key_path: "~/.ssh/id_ed25519"
+      root: "/home/seeduser/.config/deluge/state"
+      pool_size: 4
+    seed:
+      policy:
+        category: "yemapt"
+        upload_limit: "0"
+        ratio_limit: 8.0
+
+  # 示例 4：远端 Linux 盒子上的 rTorrent / ruTorrent
+  - id: "rt-box"
+    name: "独立服 rTorrent"
+    type: "rtorrent"
+    enabled: false
+    url: "https://box.example.com/RPC2"
+    username: "seeduser"
+    password: "${RT_RPC_PASSWORD}"
+    torrent_source:
+      mode: "webdav"
+      url: "https://box.example.com/webdav/rtorrent-session"
+      username: "seeduser"
+      password: "${WEBDAV_PASSWORD}"
+      path_mappings:
+        - from: "/home/seeduser/.session"
+          to: "/"
+
+
+# ==============================================================================
+# 自升级配置（`ympt upgrade`）
+# ==============================================================================
+upgrade:
+  # 可选 GitHub 下载加速镜像前缀（国内 NAS 直连 GitHub Release 较慢时可配置，留空为直连）
+  # mirror: "https://ghfast.top/"
+  allow_prerelease: false
+
+
+# ==============================================================================
+# 日志配置（默认开启文件日志并存放于 ~/.ympt/logs/）
+# ==============================================================================
+logging:
+  # 日志级别: "error" | "warn" | "info" | "debug" | "trace"
+  level: "info"
+  # 终端输出格式: "pretty" (终端友好) | "json" (容器日志采集友好)
+  format: "pretty"
+  # 是否落盘保存日志文件（默认开启，按天滚动写入 ~/.ympt/logs/，所有敏感凭据强制脱敏）
+  file_enabled: true
+  file_dir: "~/.ympt/logs"
+  max_files: 14

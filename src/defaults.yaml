@@ -1,0 +1,69 @@
+yemapt:
+  host: https://www.yemapt.org
+  auth_key: ""
+  batch_size: 100
+  rate_limit_rps: 5
+  download_concurrency: 2
+  timeout: 20s
+  max_retries: 3
+  retry_backoff: 1s
+cache:
+  enabled: true
+  backend: sqlite
+  path: ~/.ympt/data.db
+  max_size_mb: 256
+  max_entries: 500000
+  auto_prune: true
+  local_pieces: {enabled: true, ttl: "0", prune_orphans_after: 60d}
+  pt_pieces: {enabled: true, hit_ttl: 30d, miss_ttl: 6h, negative_cache: true, auto_refresh_on_stale_id: true}
+  client_trackers: {enabled: true, ttl: 30m}
+clients: []
+seed:
+  filter:
+    only_completed: true
+    exclude_states: [error, missingFiles, moving, allocating, checkingDL, checkingUP]
+    include_trackers: []
+    exclude_trackers: []
+    include_categories: []
+    exclude_categories: []
+    include_tags: []
+    exclude_tags: []
+    include_paths: []
+    exclude_paths: []
+    min_size: "0"
+    max_size: "0"
+    min_seeding_time: "0"
+  policy:
+    enable_cross_seed: true
+    enable_takeover: true
+    takeover_mode: replace
+    ignore_foreign_users: []
+    only_takeover_users: []
+    category: yemapt
+    auto_create_category: true
+    auto_tmm: false
+    tags: [yemapt]
+    inherit_source_tags: false
+    cross_seed_extra_tags: [cross-seed]
+    takeover_extra_tags: [takeover]
+    upload_limit: "0"
+    download_limit: 200KiB/s
+    ratio_limit: -2.0
+    seeding_time_limit: "-2"
+    inactive_seeding_time_limit: "-2"
+    bandwidth_priority: 0
+    honors_session_limits: true
+    skip_checking: auto
+    layout_mismatch_policy: auto_rename
+    content_layout: original
+    add_paused: false
+    sequential_download: false
+    first_last_piece_prio: false
+    max_add_per_run: 0
+    add_interval: 200ms
+daemon:
+  pid_file: ~/.ympt/ympt.pid
+  tasks:
+    seed: {enabled: true, interval: 1h, jitter: 45s, run_on_start: true}
+upgrade: {repo: YemaPT/ympt, allow_prerelease: false}
+logging: {level: info, format: pretty, file_enabled: true, file_dir: ~/.ympt/logs, max_files: 14}

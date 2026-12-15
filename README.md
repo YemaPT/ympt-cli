@@ -1,0 +1,103 @@
+# ympt
+
+YemaPT 辅种命令行工具。扫描 qBittorrent、Transmission、Deluge 或 rTorrent 中的完种任务，按分片内容批量查重。跨站辅种保留外站任务。账号切换仅适用于你有权管理的任务。
+
+## 快速开始
+
+本地编译需要稳定版 Rust、Cargo 和平台 C 工具链。SQLite 随二进制编译。日常运行不需要 Python、OpenSSL 或外部数据库。
+
+```sh
+cargo build --release --locked
+./target/release/ympt --version
+cargo install --locked --path .
+ympt config init
+ympt config check
+ympt seed --dry-run
+ympt seed --mode cross-seed --limit 1 -y
+```
+
+向导会验证 AuthKey 和下载器，绑定实际账号 ID。也可以用 `ympt config init --template` 写出[入门模板](examples/config.yaml)，填写 `~/.ympt/config.yaml` 或设置 `YEMAPT_AUTH_KEY` 和 `QB_NAS_PASSWORD`。密钥来自 YemaPT 的个人中心 → 安全设置 → API Auth Key。只填写原值，去掉 Bearer 和网页 Cookie。
+
+入门模板和交互向导关闭异号接管。**手写配置省略 `enable_takeover` 时，以及生成完整模板时，默认允许接管。** 共享下载器首次执行前，请核对 `expected_user_id`、`only_takeover_users` 和 `ignore_foreign_users`。守护进程按配置自动执行，没有交互确认。
+
+| 命令 | 用途 |
+| --- | --- |
+| `ympt config` | 显示配置、数据库和日志路径及脱敏生效配置。`--reveal` 显示敏感值 |
+| `ympt config init --template --full -o full.yaml` | 输出带中文注释的[完整配置](examples/full.yaml)，包含示例地址和局部覆盖 |
+| `ympt config init --from-legacy ~/.yema` | 转换旧版 setting.json，合并 infoPieces.cache 和 qb_torrent.cache 的有效分片记录，保留旧目录 |
+| `ympt config check --offline` | 检查 YAML、字段、类型、枚举、单位和范围 |
+| `ympt config check --client qb-nas` | 额外实测账号、站点查询、下载器、读写权限及最多三条完种样本 |
+| `ympt seed check --filter actionable` | 只读盘点，也支持 all、cross-seed、takeover、seeding、unindexed、mismatch、incomplete |
+| `ympt seed -n --tracker mteam` | 预演。只读客户端下载器状态和元数据，查询收录情况 |
+| `ympt seed --mode takeover -y` | 仅处理符合保护策略的异号任务 |
+| `ympt cache` | 查看三级缓存、条目过期统计、数据库体积和历史记录数 |
+| `ympt cache clear` | 删除过期及长期未见记录、按容量淘汰并执行 VACUUM |
+| `ympt cache clear --pt-miss` | 仅清理未收录记录。`--pt` 清理所有站点查询，`--all` 清理三级缓存，均保留历史 |
+| `ympt daemon --once-now` | 前台常驻，立即运行一次已启用任务，随后按配置调度 |
+| `ympt upgrade --check` | 查看 GitHub Release 版本和更新说明，不修改可执行文件 |
+
+## 预演、归属和文件安全
+
+1. 按客户端和 `pieces_hash` 分组，跨实例去重后每批最多查询 100 个哈希。分片摘要为 `SHA1(十进制字节长度 + ":" + 原始 info.pieces)`，info hash 取自原始 Bencode 字典片段。仅支持包含 v1 分片的种子。每个 HTTP 响应或种子文件上限 64 MiB。
+2. 本号已做种时跳过整组。无法辨认的本站 UID、受保护账号、混合 Tracker 和多个异号冲突会阻止自动接管。来源筛选不会隐藏同组内的保护信息。`--info-hash` 只读取所列任务，执行前另查目标哈希避免重复添加。
+3. `seed check` 和 `--dry-run` 不申请下载凭证，不从站点下载种子，不更改下载器。两者允许更新本地缓存。当前 OpenAPI 分片查询只返回 ID，首次预演无法获知目标文件树，布局显示 `pending`。正式执行时校验并缓存目标布局，后续对同一 ID 可报告 `matched` 或 `mismatch`。
+4. 写入前校验 Bencode、分片长度、数量、摘要、Tracker 用户和种子 ID，并重新读取源任务状态及真实文件树。源任务不完整、校验中、异常或目录改变时不注入。`only_completed: false` 只扩大盘点范围。`skip_checking: always` 仍受完种和布局门禁约束。
+5. 布局不同可选择 `skip`、`recheck_paused` 或 `auto_rename`。自动对齐仅在 qBittorrent 上使用，先暂停添加，再改目录或文件名并重校验。如果未及时确认完整，保留暂停状态，需核验后手动恢复。其他客户端按暂停校验处理。
+6. `replace` 先准备并验证新种，再移除旧条目并添加新种。移除操作不删除数据文件。**两个 RPC 之间无法保证原子性**。若添加失败，查看错误并从原种或已授权账号重新添加，避免直接重跑删除操作。相同 info hash 时可用 `update_tracker` 保留统计，哈希变化时回退到替换。rTorrent 采用插入新地址、确认启用后禁用旧地址的方式，需关注客户端重启后的 Tracker 状态。
+
+```yaml
+yemapt:
+  auth_key_file: /run/secrets/yemapt
+  expected_user_id: 2048
+seed:
+  policy:
+    enable_takeover: true
+    takeover_mode: update_tracker
+    only_takeover_users: ["1024"]
+    ignore_foreign_users: ["1088"]
+    takeover_extra_tags: [takeover]
+    max_add_per_run: 20
+    add_interval: 500ms
+```
+
+上面是局部示例，需要另配 `clients`。同一用户同时出现在两份名单时保护优先。
+
+## 多实例与远程文件
+
+客户端使用唯一 `id`。将差异写入 `clients[].seed.filter` 或 `clients[].seed.policy`。列表整体覆盖，标量逐项覆盖。默认值见 [defaults.yaml](src/defaults.yaml)。全局 `--home` 优先于 `YMPT_HOME`，默认 `~/.ympt`。用 `-c` 单独指定配置文件。配置支持 `${VAR}` 和 `${VAR:-fallback}`，解析后再对字符串插值。环境覆盖形如 `YMPT__YEMAPT__AUTH_KEY`、`YMPT__CLIENTS__0__PASSWORD` 和 `YMPT__CACHE__PATH`，优先级高于文件。命令行的 `--category`、`--up-limit`、`--no-cache` 优先级最高。
+
+| 客户端 | 元数据来源 | 写入特点 |
+| --- | --- | --- |
+| qBittorrent 4/5 | WebAPI pieceHashes，失败后尝试 export，可配置本地 BT_backup | 分类、标签、上下行 B/s、分享率和时长限制。默认关闭 Auto TMM。按 WebAPI 版本区分 paused 和 stopped |
+| Transmission 3/4 | RPC torrentFile，可映射容器路径 | 自动协商 409。分类和标签合并到 labels，先暂停设置单种限速、优先级、分享率和空闲时间，再按策略启动。4.x 可配 group。始终由客户端校验 |
+| Deluge 2 | state 目录内小写哈希文件 | WebUI JSON-RPC，断开时连接第一个已配置 daemon。Label 插件只支持单标签，优先采用小写类目，无类目时拼接标签。支持 seed_mode、KiB/s、分享率和 remove_at_ratio |
+| rTorrent / ruTorrent | loaded_file、tied_to_file 或 session 目录内大写哈希文件 | HTTP XML-RPC、scgi://host:port 或 unix:///path。custom1、custom tags、预定义 throttle 和 ratio_group 自定义字段。仅可实测数据文件大小及 mtime 时写入 libtorrent_resume。需配置对应客户端规则才能执行自定义限速和分享率策略 |
+
+不同客户端只应用其协议支持的参数。下载器保存目录始终用客户端看到的路径。`data_path_mappings` 用于本机核对数据，`torrent_source.path_mappings` 只用于读取种子元数据，按最长目录前缀匹配。配置 `root` 时可直接指定挂载后的种子目录。远程模式支持 `webdav`、`ftp`、显式 TLS 的 `ftps`、`sftp` 和 `ssh`。FTP 是明文协议。SSH 使用密码或 `private_key_path`，主机公钥必须预先在 `known_hosts`（默认 ~/.ssh/known_hosts）中。WebDAV 和 FTPS 可用 `ca_file` 指定 PEM 根证书。SSH 模式只执行带路径转义的只读 cat 命令。
+
+## 自动化和输出
+
+```sh
+ympt --json seed check --client qb-nas,tr-docker --filter takeover
+ympt seed -y --client qb-nas --info-hash "%I" --quiet
+ympt seed --refresh --limit 10 --mode cross-seed -y --json
+```
+
+全局 `--json` 输出单个 JSON 对象。种子命令也接受 `-o json`，结果含 `summary` 和 `items`。守护模式每轮输出一行 JSON。普通结果写 stdout，日志、提示和错误写 stderr。`--quiet` 关闭普通文本和非错误终端日志，显式 JSON 结果仍保留。非交互写操作需要 `-y`。退出码 0 表示成功或无候选，1 表示运行失败，2 表示参数或配置有误，3 表示存在客户端或单种失败。不要仅凭进程成功启动判断是否添加成功，检查 `items[].result`。
+
+`--refresh` 绕过全部站点查询缓存，保留本地分片。只刷新未收录项可先运行 `ympt cache clear --pt-miss`。SQLite 使用 WAL，最近 500 次摘要保存在 seed_run_history。日志按日写入 logs，默认保留 14 份。敏感头和未知响应体采用遮蔽摘要，避免调试信息带出凭据或种子字节。
+
+## 容器和发布
+
+```sh
+docker compose up -d --build
+docker compose logs -f ympt
+docker compose exec ympt ympt config check
+docker compose exec ympt ympt seed --dry-run
+```
+
+空目录首次启动会写入入门模板并待机。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。可在 `daemon.webhook` 配置接收每轮摘要的 HTTP(S) 地址。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
+
+发布工作流由版本标签触发，标签须匹配 Cargo.toml。构建 Linux musl、macOS 和 Windows 二进制、SHA256SUMS、双架构 GHCR 镜像。发布后可运行 `sh install.sh` 安装至 ~/.local/bin。用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。`ympt upgrade --version v0.1.0 --mirror https://example.org/ -y` 会核验从原始发布源获取的 SHA-256 摘要和版本再替换。`--force` 可强制安装。校验和不等于独立签名，请仅选择可信仓库。
+
+开发与测试步骤见 [验收说明](TESTING.md)。

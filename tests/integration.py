@@ -1,0 +1,1217 @@
+"""Black-box CLI tests. All test data and HTTP endpoints are local and disposable."""
+
+import base64
+import contextlib
+import hashlib
+import http.server
+import json
+import os
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+import xmlrpc.client
+from collections import Counter
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+BIN = Path(
+    os.environ.get(
+        "YMPT_BIN", "target/debug/ympt" + (".exe" if os.name == "nt" else "")
+    )
+).resolve()
+SECRET = "yema_fake_private_key"
+PASSWORD = "fake_client_password"
+PAYLOAD = b"local test data\n" * 64
+SHA = hashlib.sha1(PAYLOAD).digest()
+PH = hashlib.sha1(b"20:" + SHA).hexdigest()
+
+
+def encode(v):
+    if isinstance(v, int):
+        return b"i%de" % v
+    if isinstance(v, dict):
+        return b"d" + b"".join(encode(k) + encode(v[k]) for k in sorted(v)) + b"e"
+    if isinstance(v, list):
+        return b"l" + b"".join(map(encode, v)) + b"e"
+    if isinstance(v, str):
+        v = v.encode()
+    return b"%d:" % len(v) + v
+
+
+def announce(uid, tid=123):
+    signed = base64.b64encode(f"signature\t123456\t{uid}\t{tid}".encode()).decode()
+    return "https://tracker.yemapt.org/announce?uid=" + signed
+
+
+def torrent(source, uid=42, name="sample.dat", sha=SHA):
+    info = {
+        "length": len(PAYLOAD),
+        "name": name,
+        "pieces": sha,
+        "private": 1,
+        "source": source,
+    }
+    info["piece length"] = 16384
+    url = announce(uid) if source == "ympt" else "http://127.0.0.1:1/announce"
+    return hashlib.sha1(encode(info)).hexdigest(), encode(
+        {"info": info, "announce": url}
+    )
+
+
+H, SOURCE = torrent("other")
+TARGET, DATA = torrent("ympt")
+
+
+def task(h=H, **kw):
+    return dict(
+        {
+            "hash": h,
+            "name": "sample.dat",
+            "save_path": "/tmp/data",
+            "progress": 1.0,
+            "amount_left": 0,
+            "state": "pausedUP",
+            "size": len(PAYLOAD),
+            "tags": "local",
+            "category": "source",
+            "seeding_time": 200,
+        },
+        **kw,
+    )
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, data, status=200, headers=None):
+        if not isinstance(data, bytes):
+            data = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("traceid", "test-trace")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            self.wfile.write(data)
+
+    def do_POST(self):
+        s = self.server
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        url = urlsplit(self.path)
+        op = url.path.split("/")[-1]
+        q = parse_qs(url.query)
+        h = q.get("hash", [""])[0]
+        s.calls[op] += 1
+        s.requests.append((op, body, q))
+        if url.path.startswith("/openApi/"):
+            if self.headers.get("Authorization") != SECRET or s.bad_key:
+                return self.reply(
+                    {
+                        "success": False,
+                        "errorCode": 403,
+                        "errorMessage": "need api auth",
+                        "token": SECRET,
+                    }
+                )
+            if op == "fetchBasicInfo.json":
+                if getattr(s, "delay", 0):
+                    time.sleep(s.delay)
+                if getattr(s, "transient", False):
+                    s.transient = False
+                    return self.reply(b"try again", 503)
+                return self.reply({"success": True, "data": {"id": 42}})
+            if op == "fetchTorrentIdWithPiecesHash.json":
+                hashes = json.loads(body)["piecesHashList"]
+                s.queries.append(hashes)
+                return self.reply(
+                    {
+                        "success": True,
+                        "data": {k: s.index[k] for k in hashes if k in s.index},
+                    }
+                )
+            if op == "generateDownloadKey.json":
+                if q["id"] == ["111"]:
+                    return self.reply({"success": False, "errorMessage": "种子不存在"})
+                return self.reply({"success": True, "data": "secret+token/="})
+        if op == "download1":
+            if q.get("token") != ["secret+token/="]:
+                return self.reply(b"invalid token", 401)
+            return self.reply(s.data)
+        if op == "login":
+            if s.bad_login:
+                return self.reply(b"Fails.")
+            return self.reply(
+                b"" if s.version == b"2.15.1" else b"Ok.",
+                headers={"Set-Cookie": "SID=fake_session; Path=/"},
+            )
+        if url.path.startswith(
+            "/api/v2/"
+        ) and "SID=fake_session" not in self.headers.get("Cookie", ""):
+            return self.reply(b"Forbidden", 403)
+        if op == "webapiVersion":
+            return self.reply(s.version)
+        if op == "info":
+            ids = q.get("hashes", [""])[0].split("|")
+            return self.reply([t for t in s.tasks if not ids[0] or t["hash"] in ids])
+        if op == "pieceHashes":
+            return self.reply([s.hashes.get(h, SHA).hex()])
+        if op == "trackers":
+            return self.reply(
+                [
+                    {
+                        "url": s.trackers.get(
+                            h, "https://tracker.m-team.cc/announce?passkey=private"
+                        )
+                    }
+                ]
+            )
+        if op == "files":
+            return self.reply(
+                [
+                    {
+                        "name": (
+                            getattr(s, "target_filename", "sample.dat")
+                            if h == TARGET
+                            else s.filename
+                        ),
+                        "size": len(PAYLOAD),
+                        "progress": 1,
+                    }
+                ]
+            )
+        if op == "delete":
+            old = parse_qs(body.decode())["hashes"][0]
+            s.tasks = [t for t in s.tasks if t["hash"] != old]
+            return self.reply(b"Ok.")
+        if op == "add":
+            s.tasks.append(task(TARGET))
+            s.trackers[TARGET] = announce(42)
+            if s.version == b"2.15.1":
+                return self.reply(
+                    {
+                        "added_torrent_ids": [TARGET],
+                        "failure_count": 0,
+                        "pending_count": 0,
+                        "success_count": 1,
+                    }
+                )
+            return self.reply(b"Ok.")
+        if op == "renameFile":
+            s.target_filename = s.filename
+        if op in ("categories", "preferences"):
+            return self.reply({})
+        if op.endswith(".torrent"):
+            return self.reply(SOURCE)
+        if op == "json":
+            v = json.loads(body)
+            method = v["method"]
+            s.calls[method] += 1
+            t = {
+                "name": "sample.dat",
+                "save_path": "/tmp/data",
+                "progress": 100.0,
+                "state": "Paused",
+                "total_size": len(PAYLOAD),
+                "total_done": len(PAYLOAD),
+                "seeding_time": 100,
+                "is_finished": True,
+                "trackers": [{"url": "http://127.0.0.1/announce"}],
+                "files": [{"path": "sample.dat", "size": len(PAYLOAD)}],
+            }
+            result = {
+                "daemon.get_version": "2.1.1",
+                "core.get_enabled_plugins": ["Label"],
+                "label.get_labels": [],
+                "core.get_torrents_status": {H: t},
+                "core.add_torrent_file": TARGET,
+            }.get(method, True)
+            return self.reply({"result": result, "error": None, "id": 1})
+        if op == "RPC2":
+            args, method = xmlrpc.client.loads(body)
+            s.calls[method] += 1
+            row = [
+                H.upper(),
+                "sample.dat",
+                "/tmp/data",
+                0,
+                len(PAYLOAD),
+                1,
+                0,
+                0,
+                "",
+                "/other.torrent",
+                1,
+                "",
+                "",
+            ]
+            result = 0
+            if method == "d.multicall2":
+                result = [row]
+            if method == "system.multicall":
+                if args[0][0]["methodName"] == "f.multicall":
+                    result = [
+                        [[["sample.dat", len(PAYLOAD)]]],
+                        [[["http://127.0.0.1/announce"]]],
+                    ]
+                elif args[0][0]["params"][0] == H.upper():
+                    result = [[n] for n in row]
+                else:
+                    result = [
+                        {
+                            "faultCode": -503,
+                            "faultString": "invalid parameters: info-hash not found",
+                        }
+                        for _ in args[0]
+                    ]
+            return self.reply(
+                xmlrpc.client.dumps((result,), methodresponse=True).encode()
+            )
+        return self.reply(b"Ok.")
+
+    do_GET = do_POST
+
+
+class TestCLI(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.path = self.home / "config.yaml"
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("YMPT")}
+        self.env.update(
+            YMPT_HOME=str(self.home),
+            YEMAPT_AUTH_KEY=SECRET,
+            NO_PROXY="127.0.0.1,localhost",
+        )
+        s = self.s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
+        s.bad_login = s.bad_key = False
+        s.index, s.data, s.hashes = {PH: 123}, DATA, {}
+        s.tasks, s.trackers, s.calls = [task()], {}, Counter()
+        s.version, s.filename = b"2.11.0", "sample.dat"
+        s.requests, s.queries = [], []
+        self.url = f"http://127.0.0.1:{s.server_port}"
+        self.cfg = {
+            "yemapt": {
+                "host": self.url,
+                "auth_key": SECRET,
+                "expected_user_id": 42,
+                "rate_limit_rps": 5000,
+                "max_retries": 0,
+            },
+            "clients": [
+                {
+                    "id": "local",
+                    "type": "qbittorrent",
+                    "url": self.url,
+                    "password": PASSWORD,
+                }
+            ],
+            "seed": {"policy": {"add_interval": 0, "add_paused": True}},
+        }
+        self.write()
+
+    def write(self):
+        self.path.write_text(json.dumps(self.cfg, indent=2), encoding="utf8")
+
+    def cli(self, *args, code=0, json_out=True):
+        p = subprocess.run(
+            [BIN, *args, *(["--json"] if json_out else [])],
+            env=self.env,
+            check=False,
+            timeout=20,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf8",
+        )
+        self.assertEqual(p.returncode, code, (args, p.stdout, p.stderr))
+        for secret in [
+            PASSWORD,
+            SECRET,
+            "fake_session",
+            "secret+token",
+            "passkey=private",
+        ]:
+            self.assertNotIn(secret, p.stderr + p.stdout)
+        self.stderr = p.stderr
+        if code in (1, 2):
+            self.assertEqual(p.stdout, "")
+            return p.stderr
+        return json.loads(p.stdout) if json_out else p.stdout
+
+    def test_config(self):
+        self.path.unlink()
+        self.cli("config", "init", "--template", "--full")
+        if os.name == "posix":
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.cli("config", "check", "--offline")
+        self.env["YMPT__SEED__POLICY__CATEGORY"] = "overridden"
+        c = self.cli("config")["effective"]
+        self.assertEqual(c["seed"]["policy"]["category"], "overridden")
+        self.assertEqual(c["clients"][0]["seed"]["policy"]["upload_limit"], "10MiB/s")
+        self.path.write_text("seed:\n  policy:\n    upload_limt: 5\n")
+        self.assertIn("upload_limt", self.cli("config", "check", "--offline", code=2))
+        self.path.write_text("seed:\n  policy:\n    upload_limit: 2xyz\n")
+        self.assertIn("upload_limit", self.cli("config", code=2))
+
+    def test_scalar_environment(self):
+        self.cfg["yemapt"]["batch_size"] = "${YMPT_BATCH:-30}"
+        self.cfg["clients"][0]["enabled"] = "${YMPT_ENABLE:-true}"
+        self.cfg["clients"][0]["username"] = "${YMPT_NAME:-123}"
+        self.env["YMPT__SEED__POLICY__ENABLE_TAKEOVER"] = "false"
+        self.write()
+        c = self.cli("config")["effective"]
+        self.assertEqual(c["yemapt"]["batch_size"], 30)
+        self.assertIs(c["clients"][0]["enabled"], True)
+        self.assertEqual(c["clients"][0]["username"], "123")
+        self.assertIs(c["clients"][0]["seed"]["policy"]["enable_takeover"], False)
+        self.env["YMPT_BATCH"] = "1.5"
+        self.cli("config", code=2)
+        self.env["YMPT_BATCH"] = "20"
+        self.cfg["seed"]["policy"]["ignore_foreign_users"] = ["042"]
+        self.write()
+        self.cli("config", code=2)
+
+    def test_read_only_and_refresh(self):
+        self.s.tasks += [
+            task("a" * 40),
+            task("b" * 40, progress=0.1),
+            task("c" * 40, state="checkingUP"),
+        ]
+        self.cli("seed", code=2)
+        report = self.cli("seed", "-n")
+        self.assertEqual(
+            report["summary"]["counts"], {"incomplete": 2, "cross-seed": 1}
+        )
+        self.assertEqual(self.s.queries, [[PH]])
+        self.cli(
+            "seed", "check", "--filter", "actionable", "-o", "json", json_out=False
+        )
+        self.assertEqual(len(self.s.queries), 1)
+        self.assertEqual(self.s.calls["pieceHashes"], 2)
+        self.cli("seed", "check", "--refresh")
+        self.assertEqual(len(self.s.queries), 2)
+        self.assertFalse(self.s.calls["download1"] or self.s.calls["add"])
+        self.assertEqual(self.cli("cache")["hits"], 1)
+        self.cli("cache", "clear", "--all")
+        self.assertEqual(self.cli("cache")["hits"], 0)
+
+    def test_qb(self):
+        self.s.version = b"2.15.1"
+        self.cli("config", "check")
+        r = self.cli(
+            "seed", "-y", "--client", "local", "--tracker", "mteam", "--info-hash", H
+        )
+        self.assertEqual(r["summary"]["added"], 1)
+        body = next(b for op, b, q in self.s.requests if op == "add")
+        for k, v in [
+            ("autoTMM", "false"),
+            ("skip_checking", "true"),
+            ("stopped", "true"),
+            ("dlLimit", "204800"),
+        ]:
+            self.assertIn(f'name="{k}"\r\n\r\n{v}'.encode(), body)
+        self.assertFalse(self.s.calls["delete"])
+        self.assertEqual(self.cli("seed", "-y")["summary"]["counts"], {"seeding": 1})
+        self.assertEqual(self.s.calls["add"], 1)
+
+    def test_protection_and_update(self):
+        self.s.tasks.append(task(TARGET))
+        self.s.trackers[TARGET] = announce(1088)
+        p = self.cfg["seed"]["policy"]
+        p.update(ignore_foreign_users=["1088"], takeover_mode="update_tracker")
+        self.write()
+        self.assertEqual(self.cli("seed", "-y")["summary"]["counts"], {"protected": 1})
+        p.update(ignore_foreign_users=[])
+        self.write()
+        r = self.cli("seed", "--mode", "takeover", "-y")
+        self.assertEqual(r["summary"]["taken_over"], 1)
+        self.assertEqual(self.s.calls["editTracker"], 1)
+        self.assertEqual(self.s.calls["delete"], 0)
+
+    def test_replace_and_validation(self):
+        self.s.version = b"2.10.4"
+        self.s.tasks = [task(TARGET)]
+        self.s.trackers[TARGET] = announce(9999)
+        for self.s.data in [
+            b"not a torrent",
+            torrent("ympt", uid=7)[1],
+            DATA.replace(
+                b"4:info", encode("announce-list") + encode([[announce(7)]]) + b"4:info"
+            ),
+            DATA.replace(
+                b"12:piece length",
+                encode("name.utf-8") + encode("other.dat") + b"12:piece length",
+            ),
+            torrent("ympt", sha=b"x" * 20)[1],
+        ]:
+            self.cli("seed", "-y", code=3)
+            self.assertFalse(self.s.calls["delete"])
+        self.s.data = DATA
+        self.cli("seed", "-y")
+        self.assertEqual(self.s.calls["delete"], 1)
+        self.assertIn(
+            b"deleteFiles=false",
+            next(b for op, b, _ in self.s.requests if op == "delete"),
+        )
+        self.assertIn(
+            b'name="paused"', next(b for op, b, _ in self.s.requests if op == "add")
+        )
+
+    def test_stale_negative(self):
+        self.s.index = {}
+        self.cli("seed", "-y")
+        self.assertEqual(self.cli("cache")["misses"], 1)
+        self.cli("cache", "clear", "--pt-miss")
+        self.s.index = {PH: 111}
+        self.cli("seed", "-n")
+        self.s.index = {PH: 123}
+        self.assertEqual(self.cli("seed", "-y")["items"][0]["torrent_id"], 123)
+        self.assertEqual(self.s.calls["generateDownloadKey.json"], 2)
+
+    def test_timeout_and_retry(self):
+        self.cfg["yemapt"].update(max_retries=1, retry_backoff="1ms")
+        self.write()
+        self.s.transient = True
+        self.cli("seed", "-n")
+        self.assertEqual(self.s.calls["fetchBasicInfo.json"], 2)
+        self.s.delay = 0.25
+        self.cfg["yemapt"].update(timeout="40ms", max_retries=0)
+        self.write()
+        self.assertIn("timeout", self.cli("seed", "-y", code=1))
+        self.assertEqual(self.s.calls["add"], 0)
+
+    def test_filtered_ownership_and_limits(self):
+        self.s.tasks += [task(TARGET, category="no-cross")]
+        self.s.trackers[TARGET] = announce(42)
+        self.cfg["seed"]["filter"] = {"exclude_categories": ["no-cross"]}
+        self.write()
+        self.assertEqual(
+            self.cli("seed", "--tracker", "mteam", "-y")["summary"]["counts"],
+            {"seeding": 1},
+        )
+        self.s.tasks = [task()]
+        self.assertEqual(self.cli("seed", "--limit", "0", "-y")["summary"]["added"], 0)
+        self.assertEqual(self.s.calls["download1"], 0)
+
+    def test_multi_client_and_secret_file(self):
+        self.cfg["clients"].append(dict(self.cfg["clients"][0], id="second"))
+        key = self.home / "key"
+        key.write_text(SECRET + "\n")
+        self.cfg["yemapt"].pop("auth_key")
+        self.cfg["yemapt"]["auth_key_file"] = str(key)
+        self.write()
+        report = self.cli("seed", "check", "--client", "local,second")
+        self.assertEqual(report["summary"]["scanned"], 2)
+        self.assertEqual(self.s.queries, [[PH]])
+        self.assertEqual(self.s.calls["pieceHashes"], 1)
+        self.cli("seed", "--client", "unknown", "-y", code=2)
+        self.assertFalse(self.s.calls["add"])
+
+    def test_incomplete_never_injected(self):
+        self.s.tasks = [task(progress=0.7, amount_left=10)]
+        self.cfg["seed"]["filter"] = {"only_completed": False}
+        self.cfg["seed"]["policy"]["skip_checking"] = "always"
+        self.write()
+        report = self.cli("seed", "-y")
+        self.assertEqual(report["items"][0]["torrent_id"], 123)
+        self.assertEqual(report["items"][0]["status"], "incomplete")
+        self.assertFalse(self.s.calls["download1"])
+
+    def test_batching(self):
+        self.s.tasks = [task(f"{i:040x}") for i in range(101)]
+        self.s.hashes = {t["hash"]: bytes.fromhex(t["hash"]) for t in self.s.tasks}
+        self.cli("seed", "check")
+        self.assertEqual(sorted(map(len, self.s.queries)), [1, 100])
+
+    def test_layout(self):
+        self.s.filename = "renamed.dat"
+        self.cfg["seed"]["policy"]["layout_mismatch_policy"] = "skip"
+        self.write()
+        self.assertEqual(self.cli("seed", "-y")["items"][0]["result"], "mismatch")
+        r = self.cli("seed", "check", "--filter", "mismatch")
+        self.assertEqual(len(r["items"]), 1)
+        self.assertFalse(self.s.calls["add"])
+        self.cfg["seed"]["policy"]["layout_mismatch_policy"] = "auto_rename"
+        self.write()
+        self.cli("seed", "-y")
+        self.assertEqual(self.s.calls["renameFile"], 1)
+        self.assertEqual(self.s.calls["recheck"], 1)
+
+    def test_diagnostic_location(self):
+        self.cfg["clients"].append(dict(self.cfg["clients"][0], id="second"))
+        self.write()
+        line = max(
+            i
+            for i, s in enumerate(self.path.read_text().splitlines(), 1)
+            if '"password"' in s
+        )
+        self.s.bad_login = True
+        self.assertIn(
+            f"第 {line} 行", self.cli("config", "check", "--client", "second", code=1)
+        )
+
+    def test_diagnostics(self):
+        self.s.bad_login = True
+        err = self.cli("seed", "-y", code=1)
+        for part in ["[1/2]", "[2/2]", "Fails.", "test-trace"]:
+            self.assertIn(part, err)
+        self.s.bad_login, self.s.bad_key = False, True
+        self.assertIn("need api auth", self.cli("seed", "-n", code=1))
+        self.s.bad_key = False
+        self.cfg["yemapt"]["expected_user_id"] = 2
+        self.write()
+        self.cli("seed", "-y", code=2)
+        self.assertFalse(self.s.calls["delete"] or self.s.calls["add"])
+
+    def test_deluge_rtorrent(self):
+        for kind, endpoint, method in [
+            ("deluge", "", "core.add_torrent_file"),
+            ("rtorrent", "/RPC2", "load.raw"),
+        ]:
+            self.cfg["clients"][0].update(
+                type=kind,
+                url=self.url + endpoint,
+                torrent_source={"mode": "webdav", "url": self.url},
+            )
+            self.write()
+            self.cli("seed", "-y", "--no-cache")
+            self.assertEqual(self.s.calls[method], 1)
+
+    def test_migration(self):
+        self.path.unlink()
+        (self.home / "setting.json").write_text(
+            json.dumps(
+                {
+                    "yemapt": {"auth": SECRET},
+                    "qb": {"host": self.url, "password": PASSWORD},
+                }
+            )
+        )
+        (self.home / "qb_torrent.cache").write_text(
+            H + ":" + json.dumps({"piecesHash": PH}) + "\n"
+        )
+        self.assertEqual(
+            self.cli("config", "init", "--from-legacy", str(self.home))["imported"], 1
+        )
+        self.assertEqual(self.cli("cache")["local_pieces_cache"]["entries"], 1)
+
+    def until(self, check, timeout=12):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if check():
+                return
+            time.sleep(0.1)
+        self.fail("condition timed out")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signals")
+    def test_daemon(self):
+        self.path.unlink()
+        self.env.pop("YEMAPT_AUTH_KEY")
+        cmd = [BIN, "daemon", "--once-now"]
+        with subprocess.Popen(
+            cmd, env=self.env, stderr=subprocess.PIPE, stdout=subprocess.PIPE
+        ) as proc:
+            try:
+                self.until(self.path.exists)
+                self.cli("daemon", "--health", code=1)
+                self.cli("daemon", code=1)
+                self.cfg["logging"] = {"file_dir": str(self.home / "new-logs")}
+                self.cfg["daemon"] = {
+                    "webhook": self.url + "/webhook",
+                    "tasks": {
+                        "seed": {"interval": "1h", "jitter": 0, "run_on_start": False}
+                    },
+                }
+                self.write()
+                self.until(lambda: self.s.calls["add"] == 1)
+                self.until(lambda: self.s.calls["webhook"] == 1)
+                payload = next(
+                    body for op, body, _ in self.s.requests if op == "webhook"
+                )
+                self.assertEqual(json.loads(payload)["added"], 1)
+                self.assertNotIn(SECRET.encode(), payload)
+                self.cli("daemon", "--health")
+                checks = self.s.calls["fetchBasicInfo.json"]
+                proc.send_signal(signal.SIGHUP)
+                self.until(lambda: self.s.calls["fetchBasicInfo.json"] > checks)
+                self.path.write_text("bad: [")
+                self.until(lambda: not (self.home / "healthy").exists())
+                self.write()
+                self.until((self.home / "healthy").exists)
+                self.assertIsNone(proc.poll())
+            finally:
+                proc.terminate()
+                out, err = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertFalse(out)
+            self.assertNotIn(SECRET.encode(), err)
+            self.assertFalse((self.home / "healthy").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signals")
+    def test_cancel_backoff(self):
+        self.cfg["yemapt"].update(max_retries=3, retry_backoff="1h")
+        self.s.transient = True
+        self.write()
+        with subprocess.Popen(
+            [BIN, "daemon"],
+            env=self.env,
+            stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as proc:
+            try:
+                self.until(lambda: self.s.calls["fetchBasicInfo.json"] > 0)
+                proc.terminate()
+                out, err = proc.communicate(timeout=4)
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertFalse(out)
+                self.assertEqual(self.s.calls["add"], 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def test_partial(self):
+        self.s.tasks += [task("b" * 40)]
+        self.s.hashes["b" * 40] = b"b" * 20
+        self.s.index[hashlib.sha1(b"20:" + b"b" * 20).hexdigest()] = 999
+        report = self.cli("seed", "-y", code=3)
+        self.assertEqual(report["summary"]["added"], 1)
+        self.assertEqual(report["summary"]["failed"], 1)
+        self.assertEqual(self.s.calls["add"], 1)
+
+    @unittest.skipUnless(
+        os.environ.get("YMPT_TRANSMISSION"),
+        "set YMPT_TRANSMISSION to transmission-daemon executable",
+    )
+    def test_transmission_real(self):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        root = self.home / "tr"
+        root.mkdir()
+        (root / "sample.dat").write_bytes(PAYLOAD)
+        url = f"http://127.0.0.1:{port}"
+        session = ""
+
+        def rpc(method, **args):
+            nonlocal session
+            for _ in range(2):
+                req = urllib.request.Request(
+                    url + "/transmission/rpc",
+                    json.dumps({"method": method, "arguments": args}).encode(),
+                    {
+                        "X-Transmission-Session-Id": session,
+                        "Content-Type": "application/json",
+                    },
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as f:
+                        result = json.load(f)
+                        self.assertEqual(result["result"], "success", result)
+                        return result["arguments"]
+                except urllib.error.HTTPError as e:
+                    if e.code != 409:
+                        raise
+                    session = e.headers["X-Transmission-Session-Id"]
+                    e.close()
+
+        def ready():
+            try:
+                return rpc("session-get")
+            except urllib.error.URLError:
+                return False
+
+        def torrents():
+            return rpc(
+                "torrent-get",
+                fields=[
+                    "name",
+                    "hashString",
+                    "trackers",
+                    "percentDone",
+                    "status",
+                    "labels",
+                    "downloadLimited",
+                    "downloadLimit",
+                    "error",
+                    "files",
+                ],
+            )["torrents"]
+
+        cmd = [
+            os.environ["YMPT_TRANSMISSION"],
+            "-f",
+            "-g",
+            str(root),
+            "-p",
+            str(port),
+            "-w",
+            str(root),
+            "-T",
+            "-O",
+            "-M",
+            "-i",
+            "127.0.0.1",
+            "-I",
+            "::1",
+            "-r",
+            "127.0.0.1",
+            "--paused",
+        ]
+        with subprocess.Popen(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        ) as proc:
+            try:
+                self.until(ready)
+                rpc(
+                    "torrent-add",
+                    metainfo=base64.b64encode(SOURCE).decode(),
+                    paused=True,
+                )
+                rpc("torrent-verify", ids=[H])
+                self.until(
+                    lambda: (
+                        torrents()[0]["percentDone"] == 1
+                        and torrents()[0]["status"] == 0
+                    )
+                )
+                self.cfg["clients"] = [{"type": "transmission", "id": "tr", "url": url}]
+                self.write()
+                self.assertEqual(
+                    self.cli("config", "check")["clients"][0]["sampled"], 1
+                )
+                self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+                rows = {t["hashString"]: t for t in torrents()}
+                self.assertEqual(set(rows), {TARGET, H})
+                self.assertIn("yemapt", rows[TARGET]["labels"])
+                self.assertTrue(rows[TARGET]["downloadLimited"])
+                self.until(lambda: all(t["status"] == 0 for t in torrents()))
+                self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+
+                def tr_target():
+                    return next(t for t in torrents() if t["hashString"] == TARGET)
+
+                for mode in ["update_tracker", "replace"]:
+                    self.until(
+                        lambda: (
+                            tr_target()["status"] == 0
+                            and tr_target()["percentDone"] == 1
+                        )
+                    )
+                    self.cfg["seed"]["policy"]["takeover_mode"] = mode
+                    self.write()
+                    rpc(
+                        "torrent-set",
+                        ids=[TARGET],
+                        trackerReplace=[tr_target()["trackers"][0]["id"], announce(77)],
+                    )
+                    self.until(
+                        lambda: tr_target()["trackers"][0]["announce"] == announce(77)
+                    )
+                    self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
+                    self.until(
+                        lambda: tr_target()["trackers"][0]["announce"] == announce(42)
+                    )
+                    self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+            finally:
+                proc.terminate()
+                proc.communicate(timeout=12)
+
+    @unittest.skipUnless(
+        os.environ.get("YMPT_RTORRENT"), "set YMPT_RTORRENT to rtorrent executable"
+    )
+    def test_rtorrent_real(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            sock = tmp + "/rt.sock"
+
+            def rpc(method, *args):
+                data = xmlrpc.client.dumps(args, method).encode()
+                head = (
+                    b"CONTENT_LENGTH\0%d\0SCGI\x001\0REQUEST_METHOD\0POST\0REQUEST_URI\0/RPC2\0"
+                    % len(data)
+                )
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.settimeout(4)
+                    s.connect(sock)
+                    s.sendall(b"%d:" % len(head) + head + b"," + data)
+                    with s.makefile("rb") as f:
+                        res = f.read()
+                    return xmlrpc.client.loads(res.split(b"\r\n\r\n")[1])[0][0]
+
+            cmd = [
+                os.environ["YMPT_RTORRENT"],
+                "-n",
+                "-b",
+                "127.0.0.1",
+                "-d",
+                tmp,
+                "-s",
+                tmp,
+                "-o",
+                "system.daemon.set=true",
+                "-o",
+                "network.scgi.open_local=" + sock,
+            ]
+            with subprocess.Popen(
+                cmd, cwd=tmp, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL
+            ) as proc:
+                try:
+                    self.until(lambda: os.path.exists(sock))
+                    Path(tmp, "sample.dat").write_bytes(PAYLOAD)
+                    Path(tmp, "test.torrent").write_bytes(SOURCE)
+                    rpc("load.normal", "", tmp + "/test.torrent")
+                    self.until(lambda: bool(rpc("d.multicall2", "", "main", "d.hash=")))
+                    rpc("d.check_hash", H.upper())
+                    self.until(lambda: rpc("d.complete", H.upper()) == 1)
+                    self.cfg["clients"] = [
+                        {
+                            "id": "rt",
+                            "type": "rtorrent",
+                            "url": "unix://" + sock,
+                            "torrent_source": {"mode": "local", "root": tmp},
+                        }
+                    ]
+                    self.write()
+                    self.assertEqual(
+                        self.cli("config", "check")["clients"][0]["sampled"], 1
+                    )
+                    self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+                    self.until(
+                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2
+                    )
+                    self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
+                    self.assertEqual(
+                        self.cli("seed", "check")["summary"]["counts"], {"seeding": 1}
+                    )
+                    self.assertEqual(rpc("d.custom1", TARGET.upper()), "yemapt")
+                    self.assertEqual(
+                        rpc("d.custom", TARGET.upper(), "tags"), "yemapt,cross-seed"
+                    )
+                    self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+                    rpc("d.erase", TARGET.upper())
+                    self.until(
+                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 1
+                    )
+                    _, foreign = torrent("ympt", uid=77)
+                    Path(tmp, "foreign.torrent").write_bytes(foreign)
+                    rpc("load.normal", "", tmp + "/foreign.torrent")
+                    self.until(
+                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2
+                    )
+                    rpc("d.check_hash", TARGET.upper())
+                    self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
+                    self.cfg["seed"]["policy"]["takeover_mode"] = "update_tracker"
+                    self.write()
+                    self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
+                    trackers = rpc(
+                        "t.multicall", TARGET.upper(), "", "t.url=", "t.is_enabled="
+                    )
+                    self.assertIn([announce(42), 1], trackers)
+                    self.assertIn([announce(77), 0], trackers)
+                    self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+                finally:
+                    proc.terminate()
+                    proc.communicate(timeout=12)
+
+    @unittest.skipUnless(
+        os.environ.get("YMPT_DELUGE"),
+        "set YMPT_DELUGE to directory with deluged and deluge-web",
+    )
+    def test_deluge_real(self):
+        from http.cookiejar import CookieJar
+
+        folder = Path(os.environ["YMPT_DELUGE"])
+
+        def port():
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                return str(s.getsockname()[1])
+
+        core, web = port(), port()
+        root = self.home / "deluge"
+        root.mkdir()
+        (root / "sample.dat").write_bytes(PAYLOAD)
+        (root / "core.conf").write_text(
+            json.dumps({"file": 1, "format": 1})
+            + "\n"
+            + json.dumps(
+                {
+                    "dht": False,
+                    "upnp": False,
+                    "natpmp": False,
+                    "lsd": False,
+                    "enabled_plugins": ["Label"],
+                    "new_release_check": False,
+                }
+            )
+        )
+        url = f"http://127.0.0.1:{web}"
+        client = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(CookieJar())
+        )
+
+        def rpc(method, *args):
+            req = urllib.request.Request(
+                url + "/json",
+                json.dumps({"method": method, "params": list(args), "id": 1}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with client.open(req, timeout=5) as f:
+                reply = json.load(f)
+            self.assertIsNone(reply["error"], reply)
+            return reply["result"]
+
+        def ready():
+            try:
+                return rpc("auth.login", "deluge")
+            except urllib.error.URLError:
+                return False
+
+        common = ["-d", "-c", str(root), "-i", "127.0.0.1", "-p"]
+        with contextlib.ExitStack() as stack:
+
+            def start(args):
+                p = subprocess.Popen(
+                    args, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                )
+                stack.callback(p.wait, 10)
+                stack.callback(p.terminate)
+
+            start([folder / "deluged", "-u", "127.0.0.1", *common, core])
+            self.until((root / "auth").exists)
+            start([folder / "deluge-web", *common, web])
+            self.until(ready)
+            ok, host = rpc("web.add_host", "127.0.0.1", int(core))
+            self.assertTrue(ok, host)
+            rpc("web.connect", host)
+            self.until(lambda: rpc("web.connected"))
+            rpc("core.enable_plugin", "Label")
+            self.until(lambda: "Label" in rpc("core.get_enabled_plugins"))
+            h = rpc(
+                "core.add_torrent_file",
+                "source.torrent",
+                base64.b64encode(SOURCE).decode(),
+                {"download_location": str(root), "add_paused": False},
+            )
+            self.assertEqual(h, H)
+            self.until(
+                lambda: (
+                    rpc("core.get_torrent_status", H, ["progress"])["progress"] == 100
+                )
+            )
+            rpc("core.pause_torrent", [H])
+            self.cfg["clients"] = [
+                {
+                    "id": "deluge",
+                    "type": "deluge",
+                    "url": url,
+                    "password": "deluge",
+                    "torrent_source": {"mode": "local", "root": str(root / "state")},
+                }
+            ]
+            self.write()
+            self.assertEqual(self.cli("config", "check")["clients"][0]["sampled"], 1)
+            self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+            status = rpc("core.get_torrents_status", {}, ["state", "label"])
+            self.assertEqual(set(status), {H, TARGET})
+            self.assertEqual(status[TARGET]["state"], "Paused")
+            self.assertEqual(status[TARGET]["label"], "yemapt")
+
+            def dl_target():
+                return rpc(
+                    "core.get_torrent_status",
+                    TARGET,
+                    [
+                        "progress",
+                        "trackers",
+                        "state",
+                        "total_done",
+                        "total_size",
+                        "is_finished",
+                    ],
+                )
+
+            for mode in ["update_tracker", "replace"]:
+                self.until(
+                    lambda: (
+                        dl_target()["progress"] == 100
+                        and dl_target()["state"] == "Paused"
+                        and dl_target()["is_finished"]
+                        and dl_target()["total_done"] == len(PAYLOAD)
+                    )
+                )
+                self.cfg["seed"]["policy"]["takeover_mode"] = mode
+                self.write()
+                rpc(
+                    "core.set_torrent_trackers",
+                    TARGET,
+                    [{"url": announce(77), "tier": 0}],
+                )
+                self.until(lambda: dl_target()["trackers"][0]["url"] == announce(77))
+                report = self.cli("seed", "-y")
+                self.assertEqual(
+                    report["summary"]["taken_over"], 1, (mode, report, dl_target())
+                )
+                self.until(lambda: dl_target()["trackers"][0]["url"] == announce(42))
+            self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+
+    @unittest.skipUnless(
+        os.environ.get("YMPT_QB"), "set YMPT_QB to a qBittorrent 5 executable"
+    )
+    def test_qb_real(self):
+        import qb_fixture
+
+        with qb_fixture.start(self.home) as (url, pw, rpc):
+            self.cfg["clients"][0].update(username="localtest", password=pw, url=url)
+            self.write()
+            (self.home / "sample.dat").write_bytes(PAYLOAD)
+            body = (
+                b'--data\r\nContent-Disposition: form-data; name="savepath"\r\n\r\n'
+                + str(self.home).encode()
+                + b"\r\n"
+                b'--data\r\nContent-Disposition: form-data; name="stopped"\r\n\r\ntrue\r\n'
+                b'--data\r\nContent-Disposition: form-data; name="torrents"; filename="a.torrent"\r\nContent-Type: application/x-bittorrent\r\n\r\n'
+                + SOURCE
+                + b"\r\n--data--\r\n"
+            )
+            rpc("torrents/add", body, "multipart/form-data; boundary=data")
+
+            def torrents():
+                return {v["hash"]: v for v in json.loads(rpc("torrents/info"))}
+
+            self.until(lambda: H in torrents())
+            rpc("torrents/recheck", {"hashes": H})
+            self.until(lambda: torrents()[H]["progress"] == 1)
+            self.assertEqual(self.cli("config", "check")["clients"][0]["sampled"], 1)
+            self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+            self.until(lambda: TARGET in torrents())
+            data = torrents()
+            self.assertEqual(set(data), {H, TARGET})
+            self.assertEqual(data[TARGET]["category"], "yemapt")
+            self.assertIn("cross-seed", data[TARGET]["tags"])
+            self.assertFalse(data[TARGET]["auto_tmm"])
+            self.assertEqual(data[TARGET]["dl_limit"], 204800)
+            self.assertEqual((self.home / "sample.dat").read_bytes(), PAYLOAD)
+            self.until(lambda: torrents()[TARGET]["state"] in ["stoppedUP", "pausedUP"])
+            self.assertEqual(
+                self.cli("seed", "-y")["summary"]["counts"], {"seeding": 1}
+            )
+
+            # Mutate only our synthetic, stopped fixture in the disposable profile.
+            def tracker():
+                urls = json.loads(rpc("torrents/trackers?hash=" + TARGET))
+                return next(t["url"] for t in urls if "tracker.yemapt.org" in t["url"])
+
+            for mode in ["update_tracker", "replace"]:
+                self.cfg["seed"]["policy"].update(
+                    takeover_mode=mode, ignore_foreign_users=["1088"]
+                )
+                self.write()
+                try:
+                    rpc(
+                        "torrents/editTracker",
+                        {
+                            "hash": TARGET,
+                            "url": tracker(),
+                            "origUrl": tracker(),
+                            "newUrl": announce(1088),
+                        },
+                    )
+                except urllib.error.HTTPError as e:
+                    with e:
+                        self.fail(e.read())
+                self.until(lambda: tracker() == announce(1088))
+                self.assertEqual(
+                    self.cli("seed", "-y", "--no-cache")["summary"]["counts"],
+                    {"protected": 1},
+                )
+                self.cfg["seed"]["policy"]["ignore_foreign_users"] = []
+                self.write()
+                self.assertEqual(
+                    self.cli("seed", "-y", "--no-cache", "--mode", "takeover")[
+                        "summary"
+                    ]["taken_over"],
+                    1,
+                )
+                self.until(lambda: tracker() == announce(42))
+                self.until(
+                    lambda: torrents()[TARGET]["state"] in ["stoppedUP", "pausedUP"]
+                )
+                self.assertEqual(set(torrents()), {H, TARGET})
+                self.assertEqual((self.home / "sample.dat").read_bytes(), PAYLOAD)
+
+            rpc("torrents/delete", {"hashes": TARGET, "deleteFiles": "false"})
+            self.until(lambda: TARGET not in torrents())
+            renamed, self.s.data = torrent("ympt", name="other.dat")
+            self.assertEqual(self.cli("seed", "-y", "--refresh")["summary"]["added"], 1)
+            self.until(lambda: torrents()[renamed]["progress"] == 1)
+            self.assertEqual(
+                json.loads(rpc("torrents/files?hash=" + renamed))[0]["name"],
+                "sample.dat",
+            )
+            self.assertEqual((self.home / "sample.dat").read_bytes(), PAYLOAD)
+
+            def bundle(folder, filename, url):
+                info = {
+                    "name": folder,
+                    "files": [
+                        {"length": 512, "path": [filename]},
+                        {"length": 512, "path": ["b.dat"]},
+                    ],
+                    "pieces": SHA,
+                    "piece length": 16384,
+                    "private": 1,
+                }
+                return hashlib.sha1(encode(info)).hexdigest(), encode(
+                    {"info": info, "announce": url}
+                )
+
+            folder = self.home / "source"
+            folder.mkdir()
+            (folder / "a.dat").write_bytes(PAYLOAD[:512])
+            (folder / "b.dat").write_bytes(PAYLOAD[512:])
+            source_id, source_bytes = bundle(
+                "source", "a.dat", "http://127.0.0.1:1/announce"
+            )
+            target_id, self.s.data = bundle("updated", "changed.dat", announce(42))
+            rpc(
+                "torrents/add",
+                body.replace(SOURCE, source_bytes),
+                "multipart/form-data; boundary=data",
+            )
+            self.until(lambda: source_id in torrents())
+            rpc("torrents/recheck", {"hashes": source_id})
+            self.until(lambda: torrents()[source_id]["progress"] == 1)
+            self.assertEqual(
+                self.cli("seed", "-y", "--info-hash", source_id, "--refresh")[
+                    "summary"
+                ]["added"],
+                1,
+            )
+            self.until(lambda: torrents()[target_id]["progress"] == 1)
+            self.assertEqual(
+                [
+                    f["name"]
+                    for f in json.loads(rpc("torrents/files?hash=" + target_id))
+                ],
+                ["source/a.dat", "source/b.dat"],
+            )
+            self.assertEqual(
+                (folder / "a.dat").read_bytes() + (folder / "b.dat").read_bytes(),
+                PAYLOAD,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
