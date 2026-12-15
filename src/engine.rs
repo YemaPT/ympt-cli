@@ -156,6 +156,7 @@ fn scan(
     args: &SeedArgs,
 ) -> Result<Vec<Group>> {
     let mut pending = vec![];
+    let mut checking = vec![];
     let mut groups: BTreeMap<String, Vec<Task>> = BTreeMap::new();
     let c = bt.c;
     let f = &c.seed.filter;
@@ -164,6 +165,9 @@ fn scan(
     for mut t in tasks {
         if !t.complete && f.only_completed {
             r.row(&c.id, &t, "incomplete");
+            if let Some(p) = db.local(&t.hash)? {
+                checking.push((p, t));
+            }
             continue;
         }
         let ph = db.local(&t.hash)?;
@@ -218,6 +222,37 @@ fn scan(
         }
     }
     tx.commit()?;
+    // A target may be temporarily incomplete during a forced recheck.
+    // Keep its ownership in the group without using it as a source.
+    for (pieces, mut task) in checking {
+        if let Some(tasks) = groups.get_mut(&pieces) {
+            task.trackers = bt.trackers(&task)?;
+            tasks.push(task);
+        }
+    }
+    // A repeated completion hook only names the source. Use the local index
+    // to locate siblings, then confirm their presence and ownership live.
+    if !args.info_hash.is_empty() {
+        let mut related = BTreeMap::new();
+        for pieces in groups.keys() {
+            for hash in db.related_hashes(pieces)? {
+                if valid_hash(&hash) && !args.info_hash.contains(&hash) {
+                    related.insert(hash, pieces.clone());
+                }
+            }
+        }
+        let hashes: Vec<_> = related.keys().cloned().collect();
+        for batch in hashes.chunks(100) {
+            for mut task in bt.list(batch)? {
+                task.trackers = bt.trackers(&task)?;
+                if task.trackers.iter().any(|u| is_site(u))
+                    && let Some(tasks) = related.get(&task.hash).and_then(|p| groups.get_mut(p))
+                {
+                    tasks.push(task);
+                }
+            }
+        }
+    }
     Ok(groups
         .into_iter()
         .map(|(pieces, tasks)| Group { idx, pieces, tasks })
@@ -308,9 +343,17 @@ fn plan(
         let bt = &sessions.clients[group.idx];
         let c = bt.c;
         let p = &c.seed.policy;
-        let selected = |t: &Task| t.selected(&c.seed.filter, args.tracker.as_deref());
+        // Related tasks are read-only unless explicitly selected by this hook.
+        let selected = |t: &Task| {
+            (args.info_hash.is_empty() || args.info_hash.contains(&t.hash))
+                && t.selected(&c.seed.filter, args.tracker.as_deref())
+        };
         let id = hits.get(&group.pieces).copied();
-        for task in group.tasks.iter().filter(|x| !x.complete && selected(x)) {
+        for task in group
+            .tasks
+            .iter()
+            .filter(|x| !c.seed.filter.only_completed && !x.complete && selected(x))
+        {
             let n = r.row(&c.id, task, "incomplete");
             r.rows[n]["torrent_id"] = json!(id);
             r.rows[n]["pieces_hash"] = json!(group.pieces);
@@ -321,6 +364,12 @@ fn plan(
         let (mut status, index, user) = ownership(&group.tasks, uid, p);
         let t = index.map(|i| &group.tasks[i]).unwrap_or(first);
         if !t.complete {
+            if !args.info_hash.is_empty() && !args.info_hash.contains(&t.hash) {
+                let n = r.row(&c.id, first, "incomplete");
+                r.rows[n]["torrent_id"] = json!(id);
+                r.rows[n]["result"] = json!("target_incomplete");
+                r.rows[n]["actionable"] = json!(false);
+            }
             continue;
         }
         if id.is_none() {
@@ -481,6 +530,12 @@ fn execute(
                     x => x?,
                 };
                 db.remember(&j.pieces, id, &torrent.files, torrent.multi)?;
+                db.put_local(
+                    &torrent.hash,
+                    &torrent.pieces,
+                    torrent.files.iter().map(|f| f.1).sum(),
+                    torrent.files.len(),
+                )?;
                 if let Some(last) = last {
                     crate::wait_before_next(
                         bt.c.seed

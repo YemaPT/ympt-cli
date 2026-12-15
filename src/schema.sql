@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS local_pieces_cache (
     expires_at INTEGER NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS local_by_pieces ON local_pieces_cache(pieces_hash);
+
 CREATE TABLE IF NOT EXISTS pt_pieces_cache (
     pieces_hash TEXT PRIMARY KEY,
     torrent_id INTEGER,

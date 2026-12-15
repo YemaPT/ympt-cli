@@ -426,6 +426,32 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.cli("seed", "-y")["summary"]["counts"], {"seeding": 1})
         self.assertEqual(self.s.calls["add"], 1)
 
+    def test_repeated_hook_checks_only_live_siblings(self):
+        hook = ("--info-hash", H)
+        self.cli("seed", "-y", *hook)
+        self.assertEqual(
+            self.cli("seed", "check", *hook)["summary"]["counts"], {"seeding": 1}
+        )
+        self.assertEqual(self.cli("seed", "-y", *hook)["summary"]["added"], 0)
+        self.s.tasks[-1]["state"] = "checkingUP"
+        self.assertEqual(
+            self.cli("seed", "-y", *hook)["items"][0]["result"], "target_incomplete"
+        )
+        self.assertEqual(self.cli("seed", "-y")["summary"]["counts"], {"incomplete": 1})
+        self.assertEqual(self.s.calls["generateDownloadKey.json"], 1)
+        self.s.tasks[-1]["state"] = "stoppedUP"
+        self.s.trackers[TARGET] = announce(77)
+        self.assertEqual(self.cli("seed", "-y", *hook)["summary"]["taken_over"], 0)
+        self.assertEqual(self.s.calls["generateDownloadKey.json"], 1)
+        self.assertFalse(self.s.calls["delete"])
+        self.s.tasks = [task()]
+        self.assertEqual(self.cli("seed", "-y", *hook)["summary"]["added"], 1)
+        self.assertEqual(self.s.calls["add"], 2)
+        # Only the explicit full scan during recheck may omit hashes.
+        self.assertEqual(
+            sum(not q.get("hashes") for op, _, q in self.s.requests if op == "info"), 1
+        )
+
     def test_protection_and_update(self):
         self.s.tasks.append(task(TARGET))
         self.s.trackers[TARGET] = announce(1088)
@@ -1161,6 +1187,9 @@ class TestCLI(unittest.TestCase):
                 "sample.dat",
             )
             self.assertEqual((self.home / "sample.dat").read_bytes(), PAYLOAD)
+
+            rpc("torrents/delete", {"hashes": renamed, "deleteFiles": "false"})
+            self.until(lambda: renamed not in torrents())
 
             def bundle(folder, filename, url):
                 info = {

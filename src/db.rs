@@ -47,6 +47,17 @@ impl<'a> Db<'a> {
         )?;
         Ok(stmt.query_row(params![h, now()], |r| r.get(0)).optional()?)
     }
+    pub fn related_hashes(&self, pieces: &str) -> Result<Vec<String>> {
+        if !(self.c.enabled && self.c.local_pieces.enabled) {
+            return Ok(vec![]);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT info_hash FROM local_pieces_cache WHERE pieces_hash=? AND expires_at>?",
+        )?;
+        Ok(stmt
+            .query_map(params![pieces, now()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
     pub fn put_local(&self, h: &str, p: &str, size: u64, count: usize) -> Result<()> {
         if self.c.enabled && self.c.local_pieces.enabled {
             self.conn

@@ -33,7 +33,7 @@ sh tests/install.sh
 | `YMPT_DELUGE` | 包含 deluged 和 deluge-web 的目录，2.2.0 | WebUI 登录、连接 daemon、Label、暂停添加、两种接管 |
 | `YMPT_RTORRENT` | rTorrent 0.16.29 | Unix SCGI、会话文件、添加、分类标签、插入新 Tracker 并禁用旧地址 |
 
-测试文件使用 1 KiB 合成内容，检查操作后原文件内容不变。YemaPT OpenAPI 由本地 HTTP 服务模拟，测试密钥和签名均无效。未在生产站点登录、下载或上报做种。旧版 qBittorrent 使用协议模拟，Transmission 3 未在本机实测。
+测试文件使用 1 KiB 合成内容，检查操作后原文件内容不变。基础套件的 YemaPT OpenAPI 由本地 HTTP 服务模拟，测试密钥和签名均无效。真实账号联调单独执行。旧版 qBittorrent 使用协议模拟，Transmission 3 未在本机实测。
 
 ## 文件服务与交互
 
@@ -70,3 +70,26 @@ sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
 - Docker 29.5.2 实测两个 Linux 架构的发布镜像。ARM64 和 AMD64 离线归档分别约 3.8 MiB 和 4.0 MiB。空模板待机时 docker stats 的内存快照分别为 444 KiB 和 9.648 MiB，后者包括模拟开销。内存会随任务规模和并发数变化。
 - ARM64 容器使用普通用户、可写挂载目录和模拟 HTTP 服务跑过自动创建模板、配置生效、辅种、去重、无效配置、恢复、SIGHUP 和 SIGTERM。联调后待机内存快照为 944 KiB。离线镜像也通过 Compose 启动及体检。
 - Docker Hub 在获取 rust:alpine 时两次 TLS 握手超时，未完成多阶段 Dockerfile 的联网源码编译。实际镜像使用本机交叉编译的 musl 产物和 Dockerfile 的 scratch 阶段。
+
+## 可选的真实账号复测
+
+`tests/live.py` 会真实请求 YemaPT 下载凭证和种子，可能产生站点下载记录。它只接受明确指定的 ID，在临时 qBittorrent 5 配置中操作已下载的小文件副本。测试不会将模拟种子提交到站点。此脚本不在 CI 中运行。
+
+准备独立输入目录，每个 ID 对应一份 `<ID>.torrent` 和一个 `payload/<ID>/` 保存目录，保留原始文件树。例如多文件种子的顶层目录放在 `payload/<ID>/` 下。将自己的 AuthKey 单独保存在仓库外权限为 0600 的文件中。设置 YMPT_QB、YMPT_BIN 和预期账号数字 ID，将 TEST_ID_A 至 TEST_ID_D 设为获准使用的种子 ID 后运行。
+
+```sh
+python -m pip install libtorrent
+python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" "$TEST_ID_A" "$TEST_ID_B" "$TEST_ID_C" "$TEST_ID_D"
+```
+
+脚本保留原始私有标记和分片，替换副本的注释、Tracker 和 info.source。修改 info.source 让下载器能同时保留两份任务。模拟 Tracker 仅指向回环地址。源任务强制校验通过后，依次执行预演、暂停辅种、目标强制复检、SHA-256 对比和重复回调。输入目录不被修改，临时配置、测试任务和副本随测试结束清理。此脚本不负责从 Peer 首次获取内容或远程上报做种。
+
+### 2026-12-16 真实账号验收
+
+在临时 qBittorrent 5.2.3 配置中验证四份私有种子。前三份直接下载完成，样本 C 初期收到校验失败的分片。此时即使设置 only_completed 为 false，ympt 仍报告 incomplete，写入数为零。改用 Transmission 4.1.5 加密 TCP 连接取得剩余数据后，独立比对所有分片的 SHA-1 全部通过，再由 qBittorrent 复检。
+
+四份样本辅种后均复检至 100%，新任务下载量均为 0 B。
+
+每个外站副本都保留在客户端。六个文件在辅种前后的 SHA-256 一致。四个目标都取得过 Tracker 成功响应，样本 D 后续出现过超时与 stream truncated。命令中的 seeding 表示客户端存在已完种的本号任务，不保证每次 Tracker 上报成功。
+
+用新配置再次运行 tests/live.py，四个 ID 同批通过。对外站哈希重复执行 check 和 seed 均返回四组 seeding，新增为零。补充回归覆盖目标正在复检、目标已移除及异号同源任务，断言未引发全量扫描、无关接管或冗余的站点下载请求。最新 macOS 回归通过 Rust 11 项、CLI 25 项、远程协议 4 项、终端交互及万条缓存用例。Linux ARM64 原生与 AMD64 在 QEMU 10.1.5 上均通过 21 项基础用例。镜像在旧 QEMU 7 环境仍遇到过间歇性异常，复测通过。
