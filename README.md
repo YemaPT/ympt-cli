@@ -75,6 +75,20 @@ seed:
 
 不同客户端只应用其协议支持的参数。下载器保存目录始终用客户端看到的路径。`data_path_mappings` 用于本机核对数据，`torrent_source.path_mappings` 只用于读取种子元数据，按最长目录前缀匹配。配置 `root` 时可直接指定挂载后的种子目录。远程模式支持 `webdav`、`ftp`、显式 TLS 的 `ftps`、`sftp` 和 `ssh`。FTP 是明文协议。SSH 使用密码或 `private_key_path`，主机公钥必须预先在 `known_hosts`（默认 ~/.ssh/known_hosts）中。WebDAV 和 FTPS 可用 `ca_file` 指定 PEM 根证书。SSH 模式只执行带路径转义的只读 cat 命令。
 
+### 在 Docker 中读取 Transmission 的种子
+
+先看 Transmission RPC 返回的 `torrentFile`。假设其目录是 `/config/Torrents`，同一目录只读挂载到 ympt 容器的 `/mnt/种子 files`，在对应客户端下填写以下配置。
+
+```yaml
+torrent_source:
+  mode: local
+  path_mappings:
+    - from: /config/Torrents
+      to: "/mnt/种子 files"
+```
+
+`from` 要逐字匹配下载器返回的目录，包括大小写。实测 macOS 上能打开的 `torrents` 无法匹配 RPC 返回的 `Torrents`。请在 ympt 容器内运行 `ympt config check --client tr` 和 `ympt seed check --client tr --no-cache`，将 `tr` 换成实际客户端 ID。配置正确后，Transmission 可以直接在自己的保存目录中复检，ympt 容器无需挂载下载内容。
+
 ## 自动化和输出
 
 ```sh

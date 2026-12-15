@@ -45,7 +45,7 @@ python tests/remote.py -v
 python tests/interactive.py -v
 ```
 
-回环服务器覆盖 FTP、显式 FTPS、SSH 与 SFTP，包括测试 CA、主机密钥、认证和连接复用。WebDAV 读取由基础集成测试覆盖。交互用例通过伪终端运行初始化向导和确认提示，验证用户 ID、密钥不回显、跳过与确认分支。上述附加依赖仅用于开发环境。
+回环服务器覆盖 FTP、显式 FTPS、SSH 与 SFTP，包括测试 CA、主机密钥、认证和连接复用。另有 WebDAV 认证 GET 测试。路径包含中文、空格、单引号、#、+ 和 %。SSH 和 SFTP 还验证了主机密钥不匹配时拒绝读取。交互用例通过伪终端运行初始化向导和确认提示，验证用户 ID、密钥不回显、跳过与确认分支。上述附加依赖仅用于开发环境。
 
 ## 容器与发布
 
@@ -73,7 +73,7 @@ sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
 
 ## 可选的真实账号复测
 
-`tests/live.py` 会真实请求 YemaPT 下载凭证和种子，可能产生站点下载记录。它只接受明确指定的 ID，在临时 qBittorrent 5 配置中操作已下载的小文件副本。测试不会将模拟种子提交到站点。此脚本不在 CI 中运行。
+`tests/live.py` 会真实请求 YemaPT 下载凭证和种子，可能产生站点下载记录。它只接受明确指定的 ID，在所选下载器的临时配置中操作已下载的小文件副本。测试不会将模拟种子提交到站点。此脚本不在 CI 中运行。
 
 准备独立输入目录，每个 ID 对应一份 `<ID>.torrent` 和一个 `payload/<ID>/` 保存目录，保留原始文件树。例如多文件种子的顶层目录放在 `payload/<ID>/` 下。将自己的 AuthKey 单独保存在仓库外权限为 0600 的文件中。设置 YMPT_QB、YMPT_BIN 和预期账号数字 ID，将 TEST_ID_A 至 TEST_ID_D 设为获准使用的种子 ID 后运行。
 
@@ -82,7 +82,7 @@ python -m pip install libtorrent
 python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" "$TEST_ID_A" "$TEST_ID_B" "$TEST_ID_C" "$TEST_ID_D"
 ```
 
-脚本保留原始私有标记和分片，替换副本的注释、Tracker 和 info.source。修改 info.source 让下载器能同时保留两份任务。模拟 Tracker 仅指向回环地址。源任务强制校验通过后，依次执行预演、暂停辅种、目标强制复检、SHA-256 对比和重复回调。输入目录不被修改，临时配置、测试任务和副本随测试结束清理。此脚本不负责从 Peer 首次获取内容或远程上报做种。
+脚本保留原始私有标记和分片，替换副本的注释、Tracker 和 info.source。修改 info.source 让下载器能同时保留两份任务。模拟 Tracker 仅指向回环地址。源任务强制校验通过后，依次执行预演、暂停辅种、目标完成状态检查、SHA-256 对比和重复回调。输入目录不被修改，临时配置、测试任务和副本随测试结束清理。此脚本不负责从 Peer 首次获取内容或远程上报做种。
 
 ### 2026-12-16 真实账号验收
 
@@ -92,4 +92,39 @@ python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" "
 
 每个外站副本都保留在客户端。六个文件在辅种前后的 SHA-256 一致。四个目标都取得过 Tracker 成功响应，样本 D 后续出现过超时与 stream truncated。命令中的 seeding 表示客户端存在已完种的本号任务，不保证每次 Tracker 上报成功。
 
-用新配置再次运行 tests/live.py，四个 ID 同批通过。对外站哈希重复执行 check 和 seed 均返回四组 seeding，新增为零。补充回归覆盖目标正在复检、目标已移除及异号同源任务，断言未引发全量扫描、无关接管或冗余的站点下载请求。最新 macOS 回归通过 Rust 11 项、CLI 25 项、远程协议 4 项、终端交互及万条缓存用例。Linux ARM64 原生与 AMD64 在 QEMU 10.1.5 上均通过 21 项基础用例。镜像在旧 QEMU 7 环境仍遇到过间歇性异常，复测通过。
+用新配置再次运行 tests/live.py，四个 ID 同批通过。对外站哈希重复执行 check 和 seed 均返回四组 seeding，新增为零。补充回归覆盖目标正在复检、目标已移除及异号同源任务，断言未引发全量扫描、无关接管或冗余的站点下载请求。该轮 macOS 回归通过 Rust 11 项、CLI 25 项、远程协议 4 项、终端交互及万条缓存用例。Linux ARM64 原生与 AMD64 在 QEMU 10.1.5 上均通过 21 项基础用例。镜像在旧 QEMU 7 环境仍遇到过间歇性异常，复测通过。
+
+### 2026-12-16 四客户端与路径复测
+
+四份数据均由临时 Transmission 下载至 100%。本轮每个客户端各测一个 ID，使用真实 YemaPT 账号、独立下载器配置和含中文、空格的保存路径。
+
+| 下载器 | 样本 | ympt 读取种子的方式 |
+|---|---:|---|
+| qBittorrent 5.2.3 | 样本 A | WebAPI 导出 |
+| Transmission 4.1.5 | 样本 B | 本地 RPC torrentFile，另用 Linux ARM64 Docker 只读映射复测 |
+| Deluge 2.2.0 | 样本 C | SFTP 读取 Linux 上的小写哈希文件 |
+| rTorrent 0.16.29 | 样本 D | Unix SCGI 控制下载器，SSH 读取 Linux 上的种子文件 |
+
+各组预演均命中指定 ID，实际新增一项，源和目标均完成，数据 SHA-256 未变，重复回调新增零项。目标暂停添加，结果仅说明客户端可复用已有数据，未验证 Tracker 长期上报。
+
+复测时设置上表对应的下载器环境变量和 YMPT_BIN。默认 qBittorrent 可批量运行，其他下载器每次指定一个 ID。
+
+```sh
+python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" --client transmission "$TEST_ID_B"
+python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" --client deluge --source "$SFTP_JSON" "$TEST_ID_C"
+python tests/live.py --key "$KEY_FILE" --uid "$ACCOUNT_ID" --input "$DATA_DIR" --client rtorrent --source "$SSH_JSON" "$TEST_ID_D"
+```
+
+`--source` 指向仅包含 `torrent_source` 对象内容的 JSON 文件。本轮使用 mode、host、port、username、private_key_path、known_hosts 和 root。测试脚本不会向远端写文件。预先把 `prepare()` 生成的模拟种子和保留原始 info 的目标元数据放在远端目录，供初次扫描和无缓存检查读取。两份元数据均可使用回环 Tracker，避免复制私人链接。Deluge 用小写哈希加 .torrent，rTorrent 本轮使用 source.torrent 和大写目标哈希加 .torrent。实测目录为 `/tmp/ympt tests/盒子/qa's files`。
+
+### Docker 路径回归
+
+在原生 Linux 上使用本地 Docker、主机网络和真实 Transmission，以下命令使用模拟站点。镜像名按本机架构调整。
+
+```sh
+YMPT_IMAGE=ympt:0.1.0-arm64 YMPT_TRANSMISSION=/usr/bin/transmission-daemon python3 tests/docker_paths.py -v
+```
+
+本轮在 macOS 通过独立 Colima Linux 虚拟机运行容器，另用临时 SSH 转发连接宿主机下载器和模拟服务。只读挂载元数据，下载内容始终留在宿主机。故意写错目录大小写时，配置检查退出 1，执行退出 3，没有申请下载凭证或添加任务。补上精确的目录映射后，最长前缀匹配生效，两个任务均完成，保存目录不变，下载字节数均为零。
+
+另在该虚拟机中用临时 OpenSSH 服务分别验证 Docker + SSH 和 Docker + SFTP。两组使用模拟站点与真实 Transmission，均未挂载种子和下载目录。错误远程目录阻止添加，修正后均通过。上述跨主机转发和远程服务由临时环境提供，不包含在原生 Linux 挂载测试脚本内。

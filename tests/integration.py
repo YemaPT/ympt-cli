@@ -716,17 +716,13 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(report["summary"]["failed"], 1)
         self.assertEqual(self.s.calls["add"], 1)
 
-    @unittest.skipUnless(
-        os.environ.get("YMPT_TRANSMISSION"),
-        "set YMPT_TRANSMISSION to transmission-daemon executable",
-    )
-    def test_transmission_real(self):
+    @contextlib.contextmanager
+    def transmission(self):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         root = self.home / "tr"
         root.mkdir()
-        (root / "sample.dat").write_bytes(PAYLOAD)
         url = f"http://127.0.0.1:{port}"
         session = ""
 
@@ -800,64 +796,67 @@ class TestCLI(unittest.TestCase):
         ) as proc:
             try:
                 self.until(ready)
-                rpc(
-                    "torrent-add",
-                    metainfo=base64.b64encode(SOURCE).decode(),
-                    paused=True,
-                )
-                rpc("torrent-verify", ids=[H])
-                self.until(
-                    lambda: (
-                        torrents()[0]["percentDone"] == 1
-                        and torrents()[0]["status"] == 0
-                    )
-                )
-                self.cfg["clients"] = [{"type": "transmission", "id": "tr", "url": url}]
-                self.write()
-                self.assertEqual(
-                    self.cli("config", "check")["clients"][0]["sampled"], 1
-                )
-                self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
-                rows = {t["hashString"]: t for t in torrents()}
-                self.assertEqual(set(rows), {TARGET, H})
-                self.assertIn("yemapt", rows[TARGET]["labels"])
-                self.assertTrue(rows[TARGET]["downloadLimited"])
-                self.until(lambda: all(t["status"] == 0 for t in torrents()))
-                self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
-
-                def tr_target():
-                    return next(t for t in torrents() if t["hashString"] == TARGET)
-
-                for mode in ["update_tracker", "replace"]:
-                    self.until(
-                        lambda: (
-                            tr_target()["status"] == 0
-                            and tr_target()["percentDone"] == 1
-                        )
-                    )
-                    self.cfg["seed"]["policy"]["takeover_mode"] = mode
-                    self.write()
-                    rpc(
-                        "torrent-set",
-                        ids=[TARGET],
-                        trackerReplace=[tr_target()["trackers"][0]["id"], announce(77)],
-                    )
-                    self.until(
-                        lambda: tr_target()["trackers"][0]["announce"] == announce(77)
-                    )
-                    self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
-                    self.until(
-                        lambda: tr_target()["trackers"][0]["announce"] == announce(42)
-                    )
-                    self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+                yield root, url, rpc, torrents
             finally:
                 proc.terminate()
                 proc.communicate(timeout=12)
 
     @unittest.skipUnless(
-        os.environ.get("YMPT_RTORRENT"), "set YMPT_RTORRENT to rtorrent executable"
+        os.environ.get("YMPT_TRANSMISSION"),
+        "set YMPT_TRANSMISSION to transmission-daemon executable",
     )
-    def test_rtorrent_real(self):
+    def test_transmission_real(self):
+        with self.transmission() as (root, url, rpc, torrents):
+            (root / "sample.dat").write_bytes(PAYLOAD)
+            rpc(
+                "torrent-add",
+                metainfo=base64.b64encode(SOURCE).decode(),
+                paused=True,
+            )
+            rpc("torrent-verify", ids=[H])
+            self.until(
+                lambda: (
+                    torrents()[0]["percentDone"] == 1 and torrents()[0]["status"] == 0
+                )
+            )
+            self.cfg["clients"] = [{"type": "transmission", "id": "tr", "url": url}]
+            self.write()
+            self.assertEqual(self.cli("config", "check")["clients"][0]["sampled"], 1)
+            self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+            rows = {t["hashString"]: t for t in torrents()}
+            self.assertEqual(set(rows), {TARGET, H})
+            self.assertIn("yemapt", rows[TARGET]["labels"])
+            self.assertTrue(rows[TARGET]["downloadLimited"])
+            self.until(lambda: all(t["status"] == 0 for t in torrents()))
+            self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+
+            def tr_target():
+                return next(t for t in torrents() if t["hashString"] == TARGET)
+
+            for mode in ["update_tracker", "replace"]:
+                self.until(
+                    lambda: (
+                        tr_target()["status"] == 0 and tr_target()["percentDone"] == 1
+                    )
+                )
+                self.cfg["seed"]["policy"]["takeover_mode"] = mode
+                self.write()
+                rpc(
+                    "torrent-set",
+                    ids=[TARGET],
+                    trackerReplace=[tr_target()["trackers"][0]["id"], announce(77)],
+                )
+                self.until(
+                    lambda: tr_target()["trackers"][0]["announce"] == announce(77)
+                )
+                self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
+                self.until(
+                    lambda: tr_target()["trackers"][0]["announce"] == announce(42)
+                )
+                self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+
+    @contextlib.contextmanager
+    def rtorrent(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             sock = tmp + "/rt.sock"
 
@@ -894,67 +893,61 @@ class TestCLI(unittest.TestCase):
             ) as proc:
                 try:
                     self.until(lambda: os.path.exists(sock))
-                    Path(tmp, "sample.dat").write_bytes(PAYLOAD)
-                    Path(tmp, "test.torrent").write_bytes(SOURCE)
-                    rpc("load.normal", "", tmp + "/test.torrent")
-                    self.until(lambda: bool(rpc("d.multicall2", "", "main", "d.hash=")))
-                    rpc("d.check_hash", H.upper())
-                    self.until(lambda: rpc("d.complete", H.upper()) == 1)
-                    self.cfg["clients"] = [
-                        {
-                            "id": "rt",
-                            "type": "rtorrent",
-                            "url": "unix://" + sock,
-                            "torrent_source": {"mode": "local", "root": tmp},
-                        }
-                    ]
-                    self.write()
-                    self.assertEqual(
-                        self.cli("config", "check")["clients"][0]["sampled"], 1
-                    )
-                    self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
-                    self.until(
-                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2
-                    )
-                    self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
-                    self.assertEqual(
-                        self.cli("seed", "check")["summary"]["counts"], {"seeding": 1}
-                    )
-                    self.assertEqual(rpc("d.custom1", TARGET.upper()), "yemapt")
-                    self.assertEqual(
-                        rpc("d.custom", TARGET.upper(), "tags"), "yemapt,cross-seed"
-                    )
-                    self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
-                    rpc("d.erase", TARGET.upper())
-                    self.until(
-                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 1
-                    )
-                    _, foreign = torrent("ympt", uid=77)
-                    Path(tmp, "foreign.torrent").write_bytes(foreign)
-                    rpc("load.normal", "", tmp + "/foreign.torrent")
-                    self.until(
-                        lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2
-                    )
-                    rpc("d.check_hash", TARGET.upper())
-                    self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
-                    self.cfg["seed"]["policy"]["takeover_mode"] = "update_tracker"
-                    self.write()
-                    self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
-                    trackers = rpc(
-                        "t.multicall", TARGET.upper(), "", "t.url=", "t.is_enabled="
-                    )
-                    self.assertIn([announce(42), 1], trackers)
-                    self.assertIn([announce(77), 0], trackers)
-                    self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+                    yield tmp, sock, rpc
                 finally:
                     proc.terminate()
                     proc.communicate(timeout=12)
 
     @unittest.skipUnless(
-        os.environ.get("YMPT_DELUGE"),
-        "set YMPT_DELUGE to directory with deluged and deluge-web",
+        os.environ.get("YMPT_RTORRENT"), "set YMPT_RTORRENT to rtorrent executable"
     )
-    def test_deluge_real(self):
+    def test_rtorrent_real(self):
+        with self.rtorrent() as (tmp, sock, rpc):
+            Path(tmp, "sample.dat").write_bytes(PAYLOAD)
+            Path(tmp, "test.torrent").write_bytes(SOURCE)
+            rpc("load.normal", "", tmp + "/test.torrent")
+            self.until(lambda: bool(rpc("d.multicall2", "", "main", "d.hash=")))
+            rpc("d.check_hash", H.upper())
+            self.until(lambda: rpc("d.complete", H.upper()) == 1)
+            self.cfg["clients"] = [
+                {
+                    "id": "rt",
+                    "type": "rtorrent",
+                    "url": "unix://" + sock,
+                    "torrent_source": {"mode": "local", "root": tmp},
+                }
+            ]
+            self.write()
+            self.assertEqual(self.cli("config", "check")["clients"][0]["sampled"], 1)
+            self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+            self.until(lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2)
+            self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
+            self.assertEqual(
+                self.cli("seed", "check")["summary"]["counts"], {"seeding": 1}
+            )
+            self.assertEqual(rpc("d.custom1", TARGET.upper()), "yemapt")
+            self.assertEqual(
+                rpc("d.custom", TARGET.upper(), "tags"), "yemapt,cross-seed"
+            )
+            self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+            rpc("d.erase", TARGET.upper())
+            self.until(lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 1)
+            _, foreign = torrent("ympt", uid=77)
+            Path(tmp, "foreign.torrent").write_bytes(foreign)
+            rpc("load.normal", "", tmp + "/foreign.torrent")
+            self.until(lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2)
+            rpc("d.check_hash", TARGET.upper())
+            self.until(lambda: rpc("d.complete", TARGET.upper()) == 1)
+            self.cfg["seed"]["policy"]["takeover_mode"] = "update_tracker"
+            self.write()
+            self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
+            trackers = rpc("t.multicall", TARGET.upper(), "", "t.url=", "t.is_enabled=")
+            self.assertIn([announce(42), 1], trackers)
+            self.assertIn([announce(77), 0], trackers)
+            self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+
+    @contextlib.contextmanager
+    def deluge(self):
         from http.cookiejar import CookieJar
 
         folder = Path(os.environ["YMPT_DELUGE"])
@@ -967,7 +960,6 @@ class TestCLI(unittest.TestCase):
         core, web = port(), port()
         root = self.home / "deluge"
         root.mkdir()
-        (root / "sample.dat").write_bytes(PAYLOAD)
         (root / "core.conf").write_text(
             json.dumps({"file": 1, "format": 1})
             + "\n"
@@ -1024,6 +1016,15 @@ class TestCLI(unittest.TestCase):
             self.until(lambda: rpc("web.connected"))
             rpc("core.enable_plugin", "Label")
             self.until(lambda: "Label" in rpc("core.get_enabled_plugins"))
+            yield root, url, rpc
+
+    @unittest.skipUnless(
+        os.environ.get("YMPT_DELUGE"),
+        "set YMPT_DELUGE to directory with deluged and deluge-web",
+    )
+    def test_deluge_real(self):
+        with self.deluge() as (root, url, rpc):
+            (root / "sample.dat").write_bytes(PAYLOAD)
             h = rpc(
                 "core.add_torrent_file",
                 "source.torrent",

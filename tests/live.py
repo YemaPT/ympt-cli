@@ -1,6 +1,7 @@
 """Opt-in YemaPT test. Requires an authorized key and completed local data."""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import libtorrent as lt
 import qb_fixture
-from integration import BIN
+from integration import BIN, TestCLI
 
 
 def wait_for(check):
@@ -21,7 +22,7 @@ def wait_for(check):
         if check():
             return
         time.sleep(0.2)
-    raise TimeoutError("qBittorrent did not confirm the requested state")
+    raise TimeoutError("Downloader did not confirm the requested state")
 
 
 def fingerprint(folder):
@@ -32,21 +33,36 @@ def fingerprint(folder):
     }
 
 
-def run(args, home, url, password, rpc):
+def prepare(args, home, n):
+    raw = (args.input / f"{n}.torrent").read_bytes()
+    decoded = lt.bdecode(raw)
+    info = decoded[b"info"]
+    if lt.bencode(decoded) != raw or info.get(b"private") != 1:
+        raise ValueError("Expected a canonical private v1 torrent")
+    original = hashlib.sha1(lt.bencode(info)).hexdigest()
+    info[b"source"] = b"ympt-qa"
+    source = hashlib.sha1(lt.bencode(info)).hexdigest()
+    if source == original:
+        raise ValueError("Source and target must differ")
+    folder = home / "payload" / str(n)
+    shutil.copytree(args.input / "payload" / str(n), folder)
+    clone = lt.bencode(
+        {
+            b"info": info,
+            b"announce": b"http://127.0.0.1:1/announce",
+            b"comment": b"local test only",
+        }
+    )
+    return source, original, folder, clone
+
+
+def configure(args, home, client):
     cfg = {
         "yemapt": {
             "auth_key_file": str(args.key.resolve()),
             "expected_user_id": args.uid,
         },
-        "clients": [
-            {
-                "id": "qa",
-                "type": "qbittorrent",
-                "username": "localtest",
-                "password": password,
-                "url": url,
-            }
-        ],
+        "clients": [client],
         "seed": {
             "policy": {
                 "enable_takeover": False,
@@ -70,6 +86,22 @@ def run(args, home, url, password, rpc):
             raise RuntimeError(f"{cmd[0]} failed with exit code {p.returncode}")
         return json.loads(p.stdout)
 
+    return cli
+
+
+def run(args, home, url, password, rpc):
+    cli = configure(
+        args,
+        home,
+        {
+            "id": "qa",
+            "type": "qbittorrent",
+            "username": "localtest",
+            "password": password,
+            "url": url,
+        },
+    )
+
     def tasks():
         return {item["hash"]: item for item in json.loads(rpc("torrents/info"))}
 
@@ -78,26 +110,8 @@ def run(args, home, url, password, rpc):
     cli("config", "check")
     hashes = {}
     for n in args.ids:
-        raw = (args.input / f"{n}.torrent").read_bytes()
-        decoded = lt.bdecode(raw)
-        info = decoded[b"info"]
-        if lt.bencode(decoded) != raw or info.get(b"private") != 1:
-            raise ValueError("Expected a canonical private v1 torrent")
-        original = hashlib.sha1(lt.bencode(info)).hexdigest()
-        info[b"source"] = b"ympt-qa"
-        source = hashlib.sha1(lt.bencode(info)).hexdigest()
-        if source == original:
-            raise ValueError("Source and target must differ")
+        source, original, folder, clone = prepare(args, home, n)
         hashes[n] = (source, original)
-        folder = home / "payload" / str(n)
-        shutil.copytree(args.input / "payload" / str(n), folder)
-        clone = lt.bencode(
-            {
-                b"info": info,
-                b"announce": b"http://127.0.0.1:1/announce",
-                b"comment": b"local test only",
-            }
-        )
         body = (
             b'--qa\r\nContent-Disposition: form-data; name="savepath"\r\n\r\n'
             + str(folder).encode()
@@ -150,15 +164,141 @@ def run(args, home, url, password, rpc):
     print("Content unchanged and repeated hooks skipped")
 
 
+def verify(args, home, client, folder, source, target, complete):
+    if args.source:
+        client["torrent_source"] = json.loads(args.source.read_text())
+    cli = configure(args, home, client)
+    before = fingerprint(folder)
+    assert cli("config", "check")["clients"][0]["sampled"] == 1
+    report = cli("seed", "--dry-run")
+    assert (
+        report["items"][0]["torrent_id"] == args.ids[0]
+        and report["items"][0]["actionable"]
+    )
+    result = cli("seed", "--mode", "cross-seed", "-y")
+    assert result["summary"]["added"] == 1
+    wait_for(lambda: complete(target))
+    assert complete(source)
+    assert fingerprint(folder) == before
+    for cmd in (
+        ["check", "--no-cache"],
+        ["--mode", "cross-seed", "--info-hash", source, "-y"],
+    ):
+        result = cli("seed", *cmd)
+        assert (
+            result["summary"]["counts"] == {"seeding": 1}
+            and result["summary"]["added"] == 0
+        )
+    print(
+        client["type"],
+        args.ids[0],
+        "verified, both tasks complete, data unchanged, repeated hook skipped",
+    )
+
+
+def other_client(args, home):
+    fixture = TestCLI()
+    fixture.home = home
+    source, target, folder, clone = prepare(args, home, args.ids[0])
+    client = {"id": "qa", "type": args.client}
+    if args.client == "transmission":
+        with fixture.transmission() as (root, url, rpc, torrents):
+            client.update(url=url)
+            rpc(
+                "torrent-add",
+                metainfo=base64.b64encode(clone).decode(),
+                paused=True,
+                **{"download-dir": str(folder)},
+            )
+            rpc("torrent-verify", ids=[source])
+
+            def tr_complete(h):
+                return any(
+                    t["hashString"] == h
+                    and t["percentDone"] == 1
+                    and t["status"] == 0
+                    and t["error"] == 0
+                    for t in torrents()
+                )
+
+            wait_for(lambda: tr_complete(source))
+            verify(args, home, client, folder, source, target, tr_complete)
+    elif args.client == "deluge":
+        with fixture.deluge() as (root, url, rpc):
+            client.update(
+                url=url,
+                password="deluge",
+                torrent_source={"mode": "local", "root": str(root / "state")},
+            )
+            h = rpc(
+                "core.add_torrent_file",
+                "source.torrent",
+                base64.b64encode(clone).decode(),
+                {"download_location": str(folder), "add_paused": False},
+            )
+            assert h == source
+
+            def dl_complete(h):
+                item = rpc(
+                    "core.get_torrent_status",
+                    h,
+                    ["progress", "is_finished", "total_done", "total_size"],
+                )
+                return (
+                    item["progress"] == 100
+                    and item["is_finished"]
+                    and item["total_done"] == item["total_size"]
+                )
+
+            wait_for(lambda: dl_complete(source))
+            rpc("core.pause_torrent", [source])
+            verify(args, home, client, folder, source, target, dl_complete)
+    else:
+        with fixture.rtorrent() as (tmp, sock, rpc):
+            client.update(
+                url="unix://" + sock, torrent_source={"mode": "local", "root": tmp}
+            )
+            path = Path(tmp, "source.torrent")
+            path.write_bytes(clone)
+            rpc("load.normal", "", str(path), f'd.directory.set="{folder}"')
+            wait_for(lambda: bool(rpc("d.multicall2", "", "main", "d.hash=")))
+            rpc("d.check_hash", source.upper())
+
+            def rt_complete(h):
+                return (
+                    rpc("d.complete", h.upper()) == 1
+                    and rpc("d.left_bytes", h.upper()) == 0
+                )
+
+            wait_for(lambda: rt_complete(source))
+            verify(args, home, client, folder, source, target, rt_complete)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--key", type=Path, required=True, help="AuthKey file")
     parser.add_argument("--uid", type=int, required=True)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("ids", nargs="+", type=int)
+    parser.add_argument(
+        "--client",
+        choices=["qbittorrent", "transmission", "deluge", "rtorrent"],
+        default="qbittorrent",
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        help="Optional JSON torrent_source for non-qBittorrent tests",
+    )
     args = parser.parse_args()
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        qb_fixture.start(Path(tmp)) as (url, pw, rpc),
-    ):
-        run(args, Path(tmp), url, pw, rpc)
+    if args.client != "qbittorrent" and len(args.ids) != 1:
+        parser.error("Specify one ID per client")
+    if args.client == "qbittorrent" and args.source:
+        parser.error("qBittorrent uses the WebAPI in this test")
+    with tempfile.TemporaryDirectory(prefix="ympt qa 中文 ") as tmp:
+        home = Path(tmp)
+        if args.client == "qbittorrent":
+            with qb_fixture.start(home) as (url, pw, rpc):
+                run(args, home, url, pw, rpc)
+        else:
+            other_client(args, home)

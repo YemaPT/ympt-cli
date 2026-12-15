@@ -2,11 +2,13 @@
 
 import asyncio
 import datetime
+import http.server
 import ipaddress
 import shlex
 import threading
 import unittest
 from pathlib import Path
+from urllib.parse import unquote
 
 import asyncssh
 import integration as it
@@ -59,6 +61,9 @@ def certs(folder):
     )
 
 
+REMOTE_ROOT = "备份 #01/qa's files + 100%"
+
+
 class TestRemote(unittest.TestCase):
     setUp = it.TestCLI.setUp
     cli = it.TestCLI.cli
@@ -67,10 +72,13 @@ class TestRemote(unittest.TestCase):
     def configure(self, mode, port, **extra):
         other, other_data = it.torrent("second")
         self.s.tasks = [it.task(), it.task(other)]
-        (self.home / (it.H + ".torrent")).write_bytes(it.SOURCE)
-        (self.home / (other + ".torrent")).write_bytes(other_data)
+        directory = self.home / REMOTE_ROOT
+        directory.mkdir(parents=True)
+        (directory / (it.H + ".torrent")).write_bytes(it.SOURCE)
+        (directory / (other + ".torrent")).write_bytes(other_data)
         self.cfg["clients"][0]["torrent_source"] = dict(
             mode=mode,
+            root=REMOTE_ROOT,
             host="127.0.0.1",
             port=port,
             username="demo",
@@ -117,6 +125,9 @@ class TestRemote(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(self.cli("seed", "-n")["summary"]["scanned"], 2)
             self.assertEqual(logins, ["demo"])
+            self.assertEqual(
+                self.cli("seed", "-y", "--no-cache")["summary"]["added"], 1
+            )
         finally:
             done.set()
             worker.join(2)
@@ -152,7 +163,7 @@ class TestRemote(unittest.TestCase):
 
         async def serve(process):
             op, sep, name = shlex.split(process.command)
-            if op == "cat" and sep == "--" and Path(name).name == name:
+            if op == "cat" and sep == "--" and Path(name).parent == Path(REMOTE_ROOT):
                 process.stdout.write((self.home / name).read_bytes())
                 process.exit(0)
             else:
@@ -185,6 +196,58 @@ class TestRemote(unittest.TestCase):
             for _ in range(2):
                 await asyncio.to_thread(self.cli, "seed", "-n")
             self.assertEqual(logins, ["demo"])
+            known = self.home / "known_hosts"
+            valid = known.read_bytes()
+            known.write_bytes(
+                f"[127.0.0.1]:{port} ".encode() + user.export_public_key()
+            )
+            result = await asyncio.to_thread(
+                self.cli, "seed", "-y", "--no-cache", code=3
+            )
+            self.assertEqual(result["summary"]["failed"], 2)
+            self.assertIn("known_hosts", self.stderr)
+            self.assertFalse(
+                self.s.calls["generateDownloadKey.json"] or self.s.calls["add"]
+            )
+            known.write_bytes(valid)
+            result = await asyncio.to_thread(self.cli, "seed", "-y", "--no-cache")
+            self.assertEqual(result["summary"]["added"], 1)
+
+    def test_webdav(self):
+        home = self.home
+        paths = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                name = Path(unquote(self.path))
+                paths.append(name)
+                if (
+                    self.headers.get("Authorization") != "Basic ZGVtbzpkZW1v"
+                    or name.parent != Path("/dav") / REMOTE_ROOT
+                ):
+                    self.send_error(403)
+                    return
+                content = (home / REMOTE_ROOT / name.name).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        self.configure(
+            "webdav",
+            server.server_port,
+            url=f"http://127.0.0.1:{server.server_port}/dav/",
+            password="demo",
+        )
+        self.assertEqual(self.cli("seed", "-y")["summary"]["added"], 1)
+        self.assertEqual(len(set(paths)), 2)
 
     def test_ssh(self):
         asyncio.run(self.ssh("ssh"))
