@@ -62,3 +62,11 @@ sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
 2026-12-15 在 Apple Silicon macOS 上，Rust 11 项、CLI 集成 24 项（含上述四种真实客户端）、远程文件服务 4 项、终端交互 1 项及万条热缓存测试均通过。热缓存示例用时约 0.11 秒，实际时间取决于硬件、网络和缓存状态。macOS Intel 版本还通过了转译环境中的基础集成测试。Linux 两种架构产物经文件检查为静态 ELF，Windows x64 GNU 产物为 PE32+。Windows 未做本机运行验证。
 
 发布流程还需要仓库权限和匹配版本的标签。未上传 Release 或 GHCR，默认仓库名沿用设计稿的 `YemaPT/ympt`。发布到其他位置请设置 `upgrade.repo`、安装脚本的 `YMPT_REPO` 及 Compose 镜像名。
+
+### Linux 和容器补充记录
+
+- 在独立 Linux ARM64 虚拟机中，原生 ARM64 二进制通过 20 项基础集成测试及万条缓存用例。另四项真实下载器测试已在 macOS 执行。
+- Linux AMD64 在 QEMU 7.0 下出现过间歇性异常退出，转储的 ELF 架构为 AArch64，指向宿主模拟器进程。换用 QEMU 10.1.5 后，同一 AMD64 二进制连续五轮通过 20 项基础用例，另通过万条缓存用例。没有使用原生 AMD64 Linux 主机。
+- Docker 29.5.2 实测两个 Linux 架构的发布镜像。ARM64 和 AMD64 离线归档分别约 3.8 MiB 和 4.0 MiB。空模板待机时 docker stats 的内存快照分别为 444 KiB 和 9.648 MiB，后者包括模拟开销。内存会随任务规模和并发数变化。
+- ARM64 容器使用普通用户、可写挂载目录和模拟 HTTP 服务跑过自动创建模板、配置生效、辅种、去重、无效配置、恢复、SIGHUP 和 SIGTERM。联调后待机内存快照为 944 KiB。离线镜像也通过 Compose 启动及体检。
+- Docker Hub 在获取 rust:alpine 时两次 TLS 握手超时，未完成多阶段 Dockerfile 的联网源码编译。实际镜像使用本机交叉编译的 musl 产物和 Dockerfile 的 scratch 阶段。

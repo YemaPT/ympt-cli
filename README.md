@@ -96,7 +96,17 @@ docker compose exec ympt ympt config check
 docker compose exec ympt ympt seed --dry-run
 ```
 
-空目录首次启动会写入入门模板并待机。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。可在 `daemon.webhook` 配置接收每轮摘要的 HTTP(S) 地址。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
+拿到离线镜像时可以跳过编译和拉取。下面以 Linux ARM64 为例，x86_64 主机将两处 arm64 换为 amd64。
+
+```sh
+docker load -i dist/ympt-arm64.tar
+mkdir -p ympt-data
+export YMPT_IMAGE=ympt:0.1.0-arm64
+export YMPT_USER="$(id -u):$(id -g)"
+docker compose up -d --no-build --pull never
+```
+
+空目录首次启动会写入入门模板并待机。配置文件权限为 0600。Compose 默认以容器内 root 运行，Linux 上建议预先创建可写的 ympt-data 目录并按上例指定宿主机用户，这样普通用户也能编辑模板。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。可在 `daemon.webhook` 配置接收每轮摘要的 HTTP(S) 地址。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
 
 发布工作流由版本标签触发，标签须匹配 Cargo.toml。构建 Linux musl、macOS 和 Windows 二进制、SHA256SUMS、双架构 GHCR 镜像。发布后可运行 `sh install.sh` 安装至 ~/.local/bin。用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。`ympt upgrade --version v0.1.0 --mirror https://example.org/ -y` 会核验从原始发布源获取的 SHA-256 摘要和版本再替换。`--force` 可强制安装。校验和不等于独立签名，请仅选择可信仓库。
 
