@@ -16,7 +16,8 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, timeout=45).strip()
 
 
-class DockerPaths(unittest.TestCase):
+class DockerHarness(unittest.TestCase):
+    metadata = None
     transmission_rpc = it.TestCLI.transmission_rpc
     network = "host"
     native = False
@@ -59,8 +60,11 @@ class DockerPaths(unittest.TestCase):
                 f"{os.getuid()}:{os.getgid()}",
                 "-v",
                 f"{self.work}:/work",
-                "-v",
-                f"{self.metadata}:/mnt/种子 files:ro",
+                *(
+                    ["-v", f"{self.metadata}:/mnt/种子 files:ro"]
+                    if self.metadata
+                    else []
+                ),
                 os.environ["YMPT_IMAGE"],
             ]
         result = subprocess.run(
@@ -84,6 +88,12 @@ class DockerPaths(unittest.TestCase):
             return
         return json.loads(result.stdout)
 
+    @property
+    def data(self):
+        return self.home / "data 中文 and spaces"
+
+
+class DockerPaths(DockerHarness):
     @contextlib.contextmanager
     def docker_transmission(self):
         root = self.home / "tr"
@@ -165,10 +175,6 @@ class DockerPaths(unittest.TestCase):
         self.prepare(bridge=True)
         with self.docker_transmission() as fixture:
             self.exercise(*fixture, True)
-
-    @property
-    def data(self):
-        return self.home / "data 中文 and spaces"
 
     def exercise(self, root, url, rpc, torrents, container_bt):
         data = self.data

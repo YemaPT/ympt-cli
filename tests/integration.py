@@ -745,7 +745,7 @@ class TestCLI(unittest.TestCase):
         def ready():
             try:
                 return rpc("session-get")
-            except urllib.error.URLError:
+            except (urllib.error.URLError, ConnectionError):
                 return False
 
         def torrents():
@@ -951,10 +951,34 @@ class TestCLI(unittest.TestCase):
             self.assertIn([announce(77), 0], trackers)
             self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
 
-    @contextlib.contextmanager
-    def deluge(self):
+    def deluge_rpc(self, url):
         from http.cookiejar import CookieJar
 
+        client = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(CookieJar())
+        )
+
+        def rpc(method, *args):
+            req = urllib.request.Request(
+                url + "/json",
+                json.dumps({"method": method, "params": list(args), "id": 1}).encode(),
+                {"Content-Type": "application/json"},
+            )
+            with client.open(req, timeout=5) as f:
+                reply = json.load(f)
+            self.assertIsNone(reply["error"], reply)
+            return reply["result"]
+
+        def ready():
+            try:
+                return rpc("auth.login", "deluge")
+            except (urllib.error.URLError, ConnectionError):
+                return False
+
+        return ready, rpc
+
+    @contextlib.contextmanager
+    def deluge(self):
         folder = Path(os.environ["YMPT_DELUGE"])
 
         def port():
@@ -980,27 +1004,7 @@ class TestCLI(unittest.TestCase):
             )
         )
         url = f"http://127.0.0.1:{web}"
-        client = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(CookieJar())
-        )
-
-        def rpc(method, *args):
-            req = urllib.request.Request(
-                url + "/json",
-                json.dumps({"method": method, "params": list(args), "id": 1}).encode(),
-                {"Content-Type": "application/json"},
-            )
-            with client.open(req, timeout=5) as f:
-                reply = json.load(f)
-            self.assertIsNone(reply["error"], reply)
-            return reply["result"]
-
-        def ready():
-            try:
-                return rpc("auth.login", "deluge")
-            except urllib.error.URLError:
-                return False
-
+        ready, rpc = self.deluge_rpc(url)
         common = ["-d", "-c", str(root), "-i", "127.0.0.1", "-p"]
         with contextlib.ExitStack() as stack:
 

@@ -87,6 +87,8 @@ seed:
 
 普通桥接网络中的 `127.0.0.1` 指向容器自身。双容器部署时，确认下载器允许来自 ympt 的连接，并将所用服务名加入 Transmission 的 RPC 主机白名单。保留 RPC 认证。qBittorrent 使用 WebAPI 导出时无需共享种子目录。
 
+Deluge 可将下载器的 `state` 目录只读挂载到 ympt，rTorrent 对应的是 `session` 目录。在各自的 `torrent_source.root` 填写 ympt 看到的挂载路径。rTorrent 的 SCGI 端口只应对可信调用方开放。四款下载器的三种部署均有[实测记录与复测命令](TESTING.md)。
+
 ### 在 Docker 中读取 Transmission 的种子
 
 先看 Transmission RPC 返回的 `torrentFile`。假设其目录是 `/config/Torrents`，同一目录只读挂载到 ympt 容器的 `/mnt/种子 files`，在对应客户端下填写以下配置。

@@ -11,15 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 
-@contextmanager
-def start(root):
-    def port():
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            return sock.getsockname()[1]
-
-    ui = port()
-    url = f"http://127.0.0.1:{ui}"
+def configure(root, ui, address="127.0.0.1"):
     pw = os.urandom(16).hex()
     salt = os.urandom(16)
     enc = (
@@ -35,7 +27,9 @@ def start(root):
         (cfg / ("qBittorrent." + ext)).write_text(
             r"""[Preferences]
 WebUI\Enabled=true
-WebUI\Address=127.0.0.1
+WebUI\Address="""
+            + address
+            + r"""
 WebUI\Username=localtest
 WebUI\Password_PBKDF2="@ByteArray("""
             + enc
@@ -58,15 +52,10 @@ Session\DefaultSavePath="""
             + """
 """
         )
-    cmd = [
-        os.environ["YMPT_QB"],
-        "--profile=" + str(root),
-        "--webui-port=" + str(ui),
-        "--torrenting-port=" + str(port()),
-        "--no-splash",
-        "--confirm-legal-notice",
-    ]
-    env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root))
+    return pw
+
+
+def api(url):
     client = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(CookieJar())
     )
@@ -84,6 +73,29 @@ Session\DefaultSavePath="""
         ) as f:
             return f.read()
 
+    return rpc
+
+
+@contextmanager
+def start(root):
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    ui = port()
+    url = f"http://127.0.0.1:{ui}"
+    pw = configure(root, ui)
+    cmd = [
+        os.environ["YMPT_QB"],
+        "--profile=" + str(root),
+        "--webui-port=" + str(ui),
+        "--torrenting-port=" + str(port()),
+        "--no-splash",
+        "--confirm-legal-notice",
+    ]
+    env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root))
+    rpc = api(url)
     proc = subprocess.Popen(
         cmd, env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
     )

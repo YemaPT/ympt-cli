@@ -154,3 +154,30 @@ YMPT_BIN=dist/ympt-aarch64-unknown-linux-musl YMPT_IMAGE=ympt:0.1.0-arm64 \
 ```
 
 省略 YMPT_TR_IMAGE 会跳过下载器在容器内的两项测试。测试下载器使用临时配置，未启用认证，仅用于隔离测试。
+
+### 2026-12-16 四下载器 Docker 交叉验证
+
+本轮在 Ubuntu 24.04 ARM64 上实测 12 组，均通过。使用真实下载器和 ympt 发布二进制、模拟站点与合成的小文件，不使用用户账号。宿主机指运行 Docker 的 Linux 虚拟机。宿主机与容器内使用相同版本的下载器，测试镜像在一次性虚拟机内由 Ubuntu 软件包及运行库制作，仅供本地使用。
+
+| 下载器 | 下载器在容器 | ympt 在容器 | 两个独立容器 | ympt 获取种子信息 |
+|---|---|---|---|---|
+| qBittorrent-nox 4.6.3 | 通过 | 通过 | 通过 | WebAPI，无元数据挂载 |
+| Transmission 4.0.5 | 通过 | 通过 | 通过 | RPC torrentFile 路径映射 |
+| Deluge 2.1.2.dev0 | 通过 | 通过 | 通过 | WebUI、Label 插件和 state 目录 |
+| rTorrent 0.9.8 | 通过 | 通过 | 通过 | TCP SCGI 和 session 目录 |
+
+单容器场景下另一端运行在宿主机。下载器在容器内时只发布到宿主机回环地址。ympt 单独在容器内时使用 host 网络。双容器测试断言下载器没有发布端口，ympt 通过自定义网络中的 downloader 名称访问下载器。所有 ympt 容器均未挂载下载内容，所需的元数据目录采用只读挂载。
+
+新增九项逐组检查配置、预演、新增一项、两个哈希的完成状态和保存路径、文件内容、无缓存扫描及重复执行零新增。qBittorrent、Deluge 显式请求复检，rTorrent 由 ympt 触发客户端校验并检查剩余字节。Deluge 冷启动时 Docker 端口可能先于 WebUI 就绪，测试只在等待就绪阶段重试连接重置。修正后串行、并行复测均通过。
+
+在独立 Linux Docker 测试机上安装 qbittorrent-nox、deluged、deluge-web、rtorrent 和 transmission-daemon。准备一个同版本、无固定入口的测试镜像，包含这些命令、Label 插件、sh 和 sleep。下例使用本地镜像名 bt-test:local。脚本使用测试专用配置和当前 UID/GID。SCGI 无认证，勿将测试端口公开。
+
+```sh
+export YMPT_BIN=dist/ympt-aarch64-unknown-linux-musl
+export YMPT_IMAGE=ympt:0.1.0-arm64
+export YMPT_BT_IMAGE=bt-test:local
+export YMPT_TR_IMAGE="$YMPT_BT_IMAGE"
+export YMPT_TRANSMISSION=/usr/bin/transmission-daemon
+python3 tests/docker_clients.py -v
+python3 tests/docker_paths.py -v
+```
