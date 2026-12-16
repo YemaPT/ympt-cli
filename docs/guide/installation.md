@@ -25,11 +25,21 @@ curl -fSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$tag/
 
 ```sh
 YMPT_VERSION="$tag" sh install.sh
-export PATH="$HOME/.local/bin:$PATH"
-ympt --version
+"$HOME/.local/bin/ympt" --version
 ```
 
-可使用 `YMPT_INSTALL_DIR` 更改目的目录。`YMPT_MIRROR` 接受 HTTPS 前缀。使用镜像时，预览版校验和仍从 GitHub 直取。
+### PATH 与新终端
+
+上面示例中的旧版脚本不会自动配置 PATH。本分支的安装脚本在安装成功后检查 PATH。默认目录 `$HOME/.local/bin` 缺失时，脚本按调用它的 Shell 追加配置，识别失败时参考 `$SHELL`。重复安装不会重复追加。
+
+- Zsh 使用 `.zshrc`，支持已导出的 `ZDOTDIR`。
+- Bash 使用 `~/.bashrc`，并按登录顺序选择 `~/.bash_profile`、`~/.bash_login` 或 `~/.profile`。
+- Fish 使用 `~/.config/fish/config.fish`，支持 `XDG_CONFIG_HOME`。
+- sh、dash 和 ksh 使用 `~/.profile`。
+
+安装脚本无法改变当前终端的环境。若脚本提示配置 PATH，请复制提示中的命令并执行，或打开新终端，再运行 `ympt --version`。
+
+使用 `YMPT_INSTALL_DIR` 改到其他目录时，请自行配置 PATH。`YMPT_MIRROR` 接受 HTTPS 前缀。使用镜像时，预览版校验和仍从 GitHub 直取。
 
 ## Windows
 

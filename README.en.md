@@ -8,23 +8,23 @@ Find matches on YemaPT for completed torrents across qBittorrent, Transmission, 
 
 ![Dry run using synthetic tasks, with one candidate and no changes to the client](docs/public/terminal.svg)
 
-## One-command preview install
+## Install the latest stable release
 
-These commands run the GitHub installer for `v0.1.0-dev.7.g7413c9f`. It detects your architecture, checks the archive SHA-256 and executable version, and replaces any existing ympt binary at the destination.
+The installer downloads the latest stable release, verifies the archive SHA-256 and executable version, and replaces any existing binary. Until the first stable release, use the instructions for a preview on [Releases](https://github.com/YemaPT/ympt-cli/releases).
 
-**Linux / macOS**
+**Linux / macOS (Bash / Zsh)**
 
 ```sh
-ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+ympt_sh=$(curl -fsSL --max-time 60 https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.sh) && sh -c "$ympt_sh"
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+& { $ErrorActionPreference = 'Stop'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.ps1"; & ([scriptblock]::Create($s)); $env:Path = "$HOME\.local\bin;$env:Path" }
 ```
 
-Run `ympt --version` in the same terminal. Add `.local/bin` under your home directory to PATH for future sessions. See [Releases](https://github.com/YemaPT/ympt-cli/releases) for other versions and manual downloads. For Docker, use `ghcr.io/yemapt/ympt-cli:dev` on linux/amd64 or linux/arm64.
+On Linux and macOS, the installer adds `~/.local/bin` to your shell startup files if needed. If prompted, run the displayed command or open a new terminal. Verify with `ympt --version`. For Docker, use `ghcr.io/yemapt/ympt-cli:latest` on linux/amd64 or linux/arm64.
 
 ## First run
 

@@ -15,23 +15,23 @@
 
 ![使用合成数据运行 ympt seed --dry-run，三项任务中有一项可辅种，未写入下载器](docs/public/terminal.svg)
 
-## 一键安装预览版
+## 一键安装最新正式版
 
-复制对应命令即可安装 `v0.1.0-dev.7.g7413c9f`。命令会从 GitHub 下载并运行该版本的安装脚本，自动选择架构、校验压缩包 SHA-256 并检查程序版本。已有同名程序会被替换。
+以下命令从 GitHub 下载最新正式版，校验压缩包 SHA-256 和程序版本后替换已有程序。首个正式版发布前，请从 [Releases](https://github.com/YemaPT/ympt-cli/releases) 选择预览版，使用该版本提供的命令。
 
-**Linux / macOS**
+**Linux / macOS (Bash / Zsh)**
 
 ```sh
-ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+ympt_sh=$(curl -fsSL --max-time 60 https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.sh) && sh -c "$ympt_sh"
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+& { $ErrorActionPreference = 'Stop'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.ps1"; & ([scriptblock]::Create($s)); $env:Path = "$HOME\.local\bin;$env:Path" }
 ```
 
-安装后可在当前终端运行 `ympt --version`。新终端找不到命令时，请将用户目录下的 `.local/bin` 加入 PATH。想先检查脚本或更换版本，请看[安装指南](https://yemapt.github.io/ympt-cli/guide/installation.html)或 [Releases](https://github.com/YemaPT/ympt-cli/releases)。
+Linux 和 macOS 安装脚本会按需将 `~/.local/bin` 加入 [Shell 启动文件](https://yemapt.github.io/ympt-cli/guide/installation.html)。如有提示，复制提示中的命令在当前终端执行，或打开新终端。运行 `ympt --version` 验证安装。
 
 ### 手动安装与 Docker
 
@@ -44,7 +44,7 @@ ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.
 手动安装请先核对同一 Release 的 `SHA256SUMS`，解压后将程序加入 PATH。PowerShell 安装脚本自动识别架构。Docker 用户可先拉取镜像，再按 [Compose 指南](https://yemapt.github.io/ympt-cli/deployment/docker.html)挂载配置。
 
 ```sh
-docker pull ghcr.io/yemapt/ympt-cli:dev
+docker pull ghcr.io/yemapt/ympt-cli:latest
 ```
 
 ## 第一次使用
