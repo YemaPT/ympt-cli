@@ -64,14 +64,14 @@ def package(binary, asset):
 
 if __name__ == "__main__":
     prepare_readmes()
-    for system, os_name in [("unknown-linux-musl", "linux"), ("apple-darwin", "macos")]:
-        for arch, cpu in [("x86_64", "x64"), ("aarch64", "arm64")]:
-            print(package(DIST / f"ympt-{arch}-{system}", f"{os_name}-{cpu}"))
-    print(package(DIST / "ympt-aarch64-pc-windows-msvc.exe", "windows-arm64-msvc"))
-    for toolchain in ("msvc", "gnu"):
-        print(
-            package(
-                DIST / f"ympt-x86_64-pc-windows-{toolchain}.exe",
-                f"windows-x64-{toolchain}",
-            )
-        )
+    for asset in (
+        "linux-x64",
+        "linux-arm64",
+        "macos-x64",
+        "macos-arm64",
+        "windows-arm64-msvc",
+        "windows-x64-msvc",
+        "windows-x64-gnu",
+    ):
+        suffix = ".exe" if asset.startswith("windows-") else ""
+        print(package(DIST / f"ympt-{asset}{suffix}", asset))

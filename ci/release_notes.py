@@ -45,8 +45,6 @@ def notes(repo, version, channel, sha, previous):
 """
     if preview:
         body += "\n> 预览版供联调和尝鲜。通过 GitHub HTTPS 获取 `SHA256SUMS` 校验，不提供正式版签名。\n"
-    if previous == "v0.1.0-dev.3.g9eba2a2":
-        body += "\n> dev.3 用户请用下方安装脚本覆盖一次。旧版自动升级只识别旧文件名。\n"
     body += f"""
 [使用手册](https://yemapt.github.io/ympt-cli/) · [迁移指南](https://yemapt.github.io/ympt-cli/guide/migration.html) · [本版本文档]({url}/tree/{tag}/docs)
 

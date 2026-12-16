@@ -5,6 +5,9 @@ tag="v$VERSION"
 image="ghcr.io/${GITHUB_REPOSITORY,,}"
 if [[ "$GITHUB_REF_NAME" == main ]]; then
   [[ "$CHANNEL" == stable && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  test "${GITHUB_REF_PROTECTED:-}" = true
+  test -n "${YMPT_MINISIGN_PUBLIC_KEY:-}"
+  test -n "${YMPT_MINISIGN_PRIVATE_KEY:-}"
   flags=()
   latest=true
   aliases=(latest "${VERSION%.*}" "${VERSION%%.*}")
@@ -25,7 +28,7 @@ cd dist
 mapfile -t files <assets
 metadata=(--title "$(cat title)" --notes-file notes.md)
 extra=()
-if [[ "$latest" == true && -n "${YMPT_MINISIGN_PUBLIC_KEY:-}" ]]; then
+if [[ "$latest" == true ]]; then
   test "$GITHUB_REF_PROTECTED" = true
   test -n "${YMPT_MINISIGN_PRIVATE_KEY:-}"
   printf '# ympt %s\n' "$tag" >SHA256SUMS
@@ -55,8 +58,8 @@ fi
 gh release upload "$tag" --clobber SHA256SUMS "${extra[@]}" "${files[@]}"
 
 mkdir -p image
-install -m755 ympt-x86_64-unknown-linux-musl image/amd64
-install -m755 ympt-aarch64-unknown-linux-musl image/arm64
+install -m755 ympt-linux-x64 image/amd64
+install -m755 ympt-linux-arm64 image/arm64
 # Build timezone data natively. The target stages only copy prebuilt files.
 # shellcheck disable=SC2016
 sed -n '/^FROM alpine:.* AS runtime/,$p' ../Dockerfile | sed 's|^FROM alpine:|FROM --platform=$BUILDPLATFORM alpine:|; s|COPY --from=build /ympt|ARG TARGETARCH\nCOPY ${TARGETARCH}|' > image/Dockerfile

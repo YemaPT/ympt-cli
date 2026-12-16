@@ -120,7 +120,11 @@ def plan(env):
         return {"version": "", "live": str(branch == "main").lower()}
     if before and before.strip("0"):
         diff = git("diff", "--no-renames", "--name-only", "-z", before, sha)
-        if docs_only(diff.rstrip("\0").split("\0")):
+        changes = set(diff.rstrip("\0").split("\0"))
+        # A signing rehearsal changes no shipped files and must never mint a tag.
+        if ".github/workflows/signing-check.yml" in changes:
+            changes -= {".github/workflows/signing-check.yml", "ci/version.py"}
+        if docs_only(changes):
             return {"version": "", "live": "false"}
     tags = git("tag", "--list", "v*").splitlines()
     initial = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"][

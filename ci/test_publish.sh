@@ -32,26 +32,30 @@ echo manual >dist/extras/man/man1/ympt.1
 export GH_TOKEN=placeholder GITHUB_REPOSITORY=YemaPT/ympt-cli GITHUB_ACTOR=test
 export GITHUB_SHA="$(git rev-parse HEAD)" GITHUB_RUN_NUMBER=42 GITHUB_SERVER_URL=https://github.com
 export VERSION=0.1.4 GITHUB_REF_NAME=main CHANNEL=stable
-for f in ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe ympt-aarch64-pc-windows-msvc.exe; do echo "$f" > "dist/$f"; done
+for f in ympt-{linux,macos}-{x64,arm64} ympt-windows-x64-{gnu,msvc}.exe ympt-windows-arm64-msvc.exe; do echo "$f" > "dist/$f"; done
+unset YMPT_MINISIGN_PUBLIC_KEY YMPT_MINISIGN_PRIVATE_KEY
+export GITHUB_REF_PROTECTED=true
+if bash publish.sh; then exit 1; fi
+if YMPT_MINISIGN_PUBLIC_KEY=public bash publish.sh; then exit 1; fi
+test ! -s log
+command -v minisign >/dev/null
+ed25519=
+if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
+minisign -G $ed25519 -W -p "$root/pub" -s "$root/key" >/dev/null
+export GITHUB_REF_PROTECTED=true
+YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 pub)
+YMPT_MINISIGN_PRIVATE_KEY=$(cat key)
+export YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
 bash publish.sh
+minisign -Vm dist/SHA256SUMS -P "$YMPT_MINISIGN_PUBLIC_KEY"
+grep -Fxq '# ympt v0.1.4' dist/SHA256SUMS
+if GITHUB_REF_PROTECTED=false bash publish.sh; then exit 1; fi
+unset YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
+
 grep -q 'release create v0.1.4 --draft' log
 grep -q 'ympt-cli:latest' log
 grep -q 'release edit v0.1.4 --draft=false --latest=true' log
-test "$(wc -l < dist/SHA256SUMS)" -eq 7
-if command -v minisign >/dev/null; then
-  ed25519=
-  if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
-  minisign -G $ed25519 -W -p "$root/pub" -s "$root/key" >/dev/null
-  export GITHUB_REF_PROTECTED=true
-  YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 pub)
-  YMPT_MINISIGN_PRIVATE_KEY=$(cat key)
-  export YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
-  bash publish.sh
-  minisign -Vm dist/SHA256SUMS -P "$YMPT_MINISIGN_PUBLIC_KEY"
-  grep -Fxq '# ympt v0.1.4' dist/SHA256SUMS
-  if GITHUB_REF_PROTECTED=false bash publish.sh; then exit 1; fi
-  unset YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
-fi
+
 grep -Fxq 'ympt v0.1.4' dist/title
 grep -q 'first change' dist/notes.md
 grep -q 'commits/v0.1.4' dist/notes.md
@@ -62,13 +66,13 @@ import zipfile
 from pathlib import Path
 
 expected = {
-    "ympt-linux-x64.tar.gz": "ympt-x86_64-unknown-linux-musl",
-    "ympt-linux-arm64.tar.gz": "ympt-aarch64-unknown-linux-musl",
-    "ympt-macos-x64.tar.gz": "ympt-x86_64-apple-darwin",
-    "ympt-macos-arm64.tar.gz": "ympt-aarch64-apple-darwin",
-    "ympt-windows-arm64-msvc.zip": "ympt-aarch64-pc-windows-msvc.exe",
-    "ympt-windows-x64-msvc.zip": "ympt-x86_64-pc-windows-msvc.exe",
-    "ympt-windows-x64-gnu.zip": "ympt-x86_64-pc-windows-gnu.exe",
+    "ympt-linux-x64.tar.gz": "ympt-linux-x64",
+    "ympt-linux-arm64.tar.gz": "ympt-linux-arm64",
+    "ympt-macos-x64.tar.gz": "ympt-macos-x64",
+    "ympt-macos-arm64.tar.gz": "ympt-macos-arm64",
+    "ympt-windows-arm64-msvc.zip": "ympt-windows-arm64-msvc.exe",
+    "ympt-windows-x64-msvc.zip": "ympt-windows-x64-msvc.exe",
+    "ympt-windows-x64-gnu.zip": "ympt-windows-x64-gnu.exe",
 }
 assert set(Path("dist/assets").read_text().splitlines()) == set(expected)
 for filename, binary in expected.items():
@@ -100,7 +104,7 @@ grep -q "compare/v0.1.0-dev.3.g9eba2a2...v$VERSION" dist/notes.md
 grep -q "next change" dist/notes.md
 if grep -q 'first change' dist/notes.md; then exit 1; fi
 test "$(wc -l < dist/SHA256SUMS)" -eq 7
-grep -q "dev.3 用户" dist/notes.md
+if grep -q "dev.3 用户" dist/notes.md; then exit 1; fi
 git tag "v$VERSION"
 export GITHUB_RUN_NUMBER=43 VERSION="${VERSION/.42./.43.}"
 bash publish.sh

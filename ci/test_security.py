@@ -62,6 +62,35 @@ class Policy(unittest.TestCase):
         self.assertTrue(protection.check(True))
         self.assertFalse(self.writes)
 
+    def test_solo_policy(self):
+        rules = {r["type"]: r for r in protection.RULESET["rules"]}
+        self.assertFalse(protection.RULESET["bypass_actors"])
+        self.assertFalse(any(rules["pull_request"]["parameters"].values()))
+        self.assertTrue(
+            rules["required_status_checks"]["parameters"][
+                "strict_required_status_checks_policy"
+            ]
+        )
+        self.state["branches/main"] = {"protected": True}
+        policy = self.state["branches/main/protection"] = {
+            "enforce_admins": {"enabled": True},
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 0,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+            },
+            "required_status_checks": {
+                "strict": True,
+                "checks": [{"context": "ympt-ci-required", "app_id": 15368}],
+            },
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+        self.assertFalse(protection.check(True))
+        self.assertNotIn("rulesets", self.writes)
+        policy["enforce_admins"]["enabled"] = False
+        self.assertTrue(protection.check())
+
     def test_wrong_repo(self):
         self.state[""]["full_name"] = "someone/ympt-cli"
         with self.assertRaises(SystemExit):
