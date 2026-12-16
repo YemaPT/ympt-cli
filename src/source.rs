@@ -268,7 +268,7 @@ impl Pool {
                             Connection::Ftp(ftp) => {
                                 let mut stream = ftp.retr_as_stream(path)?;
                                 let buf = http::bounded(&mut stream)?;
-                                ftp.finalize_retr_stream(stream)?;
+                                stream.finish()?;
                                 buf
                             }
                         })

@@ -12,7 +12,7 @@ pub struct Db<'a> {
     path: PathBuf,
 }
 pub fn now() -> i64 {
-    chrono::Utc::now().timestamp_millis()
+    jiff::Timestamp::now().as_millisecond()
 }
 fn expires(ttl: Time) -> i64 {
     if ttl.0 == 0 {

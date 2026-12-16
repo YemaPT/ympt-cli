@@ -127,10 +127,10 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     if level(kind) > l.level {
         return;
     }
-    let now = chrono::Local::now();
+    let now = jiff::ZonedDateTime::now();
     let msg = msg.replace('\x1b', "");
     let line = if l.json {
-        let mut record = json!({"time":now.to_rfc3339(),"level":kind,"message":msg});
+        let mut record = json!({"time":now.strftime("%Y-%m-%dT%H:%M:%S%.f%:z").to_string(),"level":kind,"message":msg});
         if let Some((name, loc)) = field {
             record["config_path"] = json!(name);
             record["location"] = json!(loc);
@@ -147,7 +147,7 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
         }
     }
     if let Some(dir) = &l.dir {
-        let date = now.format("%Y-%m-%d").to_string();
+        let date = now.date().to_string();
         if l.date != date || l.file.is_none() {
             l.file = OpenOptions::new()
                 .create(true)
@@ -166,7 +166,7 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
                     let n = name.to_string_lossy();
                     n.strip_prefix("ympt.")
                         .and_then(|s| s.strip_suffix(".log"))
-                        .is_some_and(|s| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok())
+                        .is_some_and(|s| s.len() == 10 && s.parse::<jiff::civil::Date>().is_ok())
                 })
                 .map(|f| f.path())
                 .collect::<Vec<_>>();
