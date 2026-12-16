@@ -13,9 +13,25 @@
 
 ![使用合成数据运行 ympt seed --dry-run，三项任务中有一项可辅种，未写入下载器](docs/public/terminal.svg)
 
-## 安装
+## 一键安装预览版
 
-> **当前为预览版。** 打开 [Releases](https://github.com/YemaPT/ympt-cli/releases)，使用同一标签下的安装命令或压缩包。首个正式版发布前请指定完整版本号，暂不使用 `latest` 或 main 上的旧安装脚本。
+复制对应命令即可安装 `v0.1.0-dev.7.g7413c9f`。命令会从 GitHub 下载并运行该版本的安装脚本，自动选择架构、校验压缩包 SHA-256 并检查程序版本。已有同名程序会被替换。
+
+**Linux / macOS**
+
+```sh
+ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Windows PowerShell**
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+```
+
+安装后可在当前终端运行 `ympt --version`。新终端找不到命令时，请将用户目录下的 `.local/bin` 加入 PATH。想先检查脚本或更换版本，请看[安装指南](https://yemapt.github.io/ympt-cli/guide/installation.html)或 [Releases](https://github.com/YemaPT/ympt-cli/releases)。
+
+### 手动安装与 Docker
 
 | 平台 | x64 | ARM64 |
 | --- | --- | --- |
