@@ -6,9 +6,23 @@ Find matches on YemaPT for completed torrents across qBittorrent, Transmission, 
 
 ![Dry run using synthetic tasks, with one candidate and no changes to the client](docs/public/terminal.svg)
 
-## Install a preview
+## One-command preview install
 
-Choose a tagged preview from Releases. Follow the installation commands in that release or verify the archive against SHA256SUMS and add the extracted binary to PATH. Until the first stable release, avoid `latest`. Linux and macOS ship x64 and ARM64 tarballs. Windows offers native ARM64 MSVC and x64 MSVC or GNU ZIPs. For Docker, use `ghcr.io/yemapt/ympt-cli:dev` on linux/amd64 or linux/arm64.
+These commands run the GitHub installer for `v0.1.0-dev.7.g7413c9f`. It detects your architecture, checks the archive SHA-256 and executable version, and replaces any existing ympt binary at the destination.
+
+**Linux / macOS**
+
+```sh
+ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Windows PowerShell**
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+```
+
+Run `ympt --version` in the same terminal. Add `.local/bin` under your home directory to PATH for future sessions. See [Releases](https://github.com/YemaPT/ympt-cli/releases) for other versions and manual downloads. For Docker, use `ghcr.io/yemapt/ympt-cli:dev` on linux/amd64 or linux/arm64.
 
 ## First run
 
