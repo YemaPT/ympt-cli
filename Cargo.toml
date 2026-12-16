@@ -45,7 +45,7 @@ webpki-roots = "1"
 ctrlc = "3"
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "0.3"
+signal-hook = "0.4"
 
 [profile.release]
 lto = "thin"
