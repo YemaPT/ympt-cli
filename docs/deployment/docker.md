@@ -2,12 +2,12 @@
 
 ## 使用预构建镜像
 
-在空目录创建 `compose.yaml`。下面演示预览渠道。正式版发布后将 `:dev` 换成 `:latest`，或使用 Release 页列出的确切版本以便回滚。
+在空目录创建 `compose.yaml`。默认使用最新正式版。也可以使用 Release 页列出的确切版本以便回滚。
 
 ```yaml
 services:
   ympt:
-    image: ghcr.io/yemapt/ympt-cli:dev
+    image: ghcr.io/yemapt/ympt-cli:latest
     user: "${YMPT_USER}"
     environment:
       TZ: Asia/Shanghai
@@ -29,7 +29,7 @@ docker compose pull
 docker compose run --rm ympt config init --template
 ```
 
-已有配置时跳过最后一步。编辑 `./ympt-data/config.yaml`，核对下载器地址，将 `daemon.tasks.seed.enabled` 暂设为 `false`。模板中的 127.0.0.1 只指向容器自身。若使用仓库自带的 compose.yaml，另设 `YMPT_IMAGE=ghcr.io/yemapt/ympt-cli:dev` 并补充变量传递或挂载凭据文件。
+已有配置时跳过最后一步。编辑 `./ympt-data/config.yaml`，核对下载器地址，将 `daemon.tasks.seed.enabled` 暂设为 `false`。模板中的 127.0.0.1 只指向容器自身。若使用仓库自带的 compose.yaml，另设 `YMPT_IMAGE=ghcr.io/yemapt/ympt-cli:latest` 并补充变量传递或挂载凭据文件。
 
 ```sh
 docker compose run --rm ympt config check

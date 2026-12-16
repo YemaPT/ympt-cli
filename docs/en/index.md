@@ -2,9 +2,9 @@
 
 ympt finds completed torrents that match content on YemaPT. It compares piece hashes, checks the source again before adding a task, and leaves cross-site source tasks in place. Account takeover is off by default.
 
-## Install a preview
+## Install ympt
 
-Choose Latest on [Releases](https://github.com/YemaPT/ympt-cli/releases) for a stable build. If only previews are available, use the full tag in that release's instructions. Preview checksums come from GitHub over HTTPS. Stable releases include a Minisign signature.
+Choose Latest on [Releases](https://github.com/YemaPT/ympt-cli/releases) for a stable build. To try a preview, use the full tag in that release's instructions. Preview checksums come from GitHub over HTTPS. Stable releases include a Minisign signature.
 
 | OS | x64 | ARM64 |
 | --- | --- | --- |

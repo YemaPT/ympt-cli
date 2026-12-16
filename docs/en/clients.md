@@ -17,7 +17,7 @@ Create a directory for state and mount it at `/root/.ympt`. Start with a one-off
 
 ```sh
 mkdir -p ympt-data
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/ympt-data:/root/.ympt" ghcr.io/yemapt/ympt-cli:dev config init --template
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/ympt-data:/root/.ympt" ghcr.io/yemapt/ympt-cli:latest config init --template
 ```
 
 Edit the host file. Pass required variables to the container. On a shared Docker network use the client service name, since loopback refers to the ympt container itself. To reach a container from the host, use its published port. For a client on the host, use an address reachable from inside the container.

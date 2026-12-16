@@ -1,6 +1,6 @@
 # 安装
 
-在 [GitHub Releases](https://github.com/YemaPT/ympt-cli/releases) 查找标为 Latest 的正式版。只有 Pre-release 时请按下方预览版示例安装。脚本和压缩包应使用同一版本。
+在 [GitHub Releases](https://github.com/YemaPT/ympt-cli/releases) 查找标为 Latest 的正式版。脚本和压缩包应使用同一版本。
 
 ## 选择压缩包
 
@@ -16,10 +16,10 @@ Linux 和 macOS 用 `uname -m` 查看架构。`x86_64` 选 x64，`aarch64` 和 `
 
 ## Linux 和 macOS
 
-正式版发布后可使用 [首页的一键安装命令](https://github.com/YemaPT/ympt-cli#一键安装)，或从对应 Release 复制带版本的命令。下方示例固定在已发布的预览版，便于下载后先检查脚本。
+使用 [首页的一键安装命令](https://github.com/YemaPT/ympt-cli#一键安装)，或从对应 Release 复制带版本的命令。下方示例固定在首个正式版，便于下载后先检查脚本。
 
 ```sh
-tag=v0.1.0-dev.9.g9eef5c1
+tag=v0.1.0
 curl -fSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$tag/install.sh" -o install.sh
 ```
 
@@ -46,7 +46,7 @@ YMPT_VERSION="$tag" sh install.sh
 在 PowerShell 的空目录中下载脚本并检查。
 
 ```powershell
-$tag = 'v0.1.0-dev.9.g9eef5c1'
+$tag = 'v0.1.0'
 Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$tag/install.ps1" -OutFile install.ps1 -ErrorAction Stop
 ```
 
