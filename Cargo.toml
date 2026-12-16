@@ -12,20 +12,20 @@ repository = "https://github.com/YemaPT/ympt-cli"
 
 [dependencies]
 anyhow = "1"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version="0.4", default-features=false, features=["clock"] }
 clap = { version="4", features=["derive","env"] }
 clap_complete = "4"
-clap_mangen = "0.2"
+clap_mangen = "0.3"
 dialoguer = {version="0.12",default-features=false,features=["password"]}
 hex = "0.4"
 httparse = "1"
 minisign-verify = "0.2"
 reqwest = {version="0.12",default-features=false,features=["blocking","cookies","json","multipart","rustls-tls","socks"]}
 roxmltree = "0.21"
-rusqlite = { version="0.41.1", features=["bundled","fallible_uint"] }
+rusqlite = { version="0.44.0", features=["bundled","fallible_uint"] }
 russh = {version="0.66",default-features=false,features=["ring","rsa"]}
-russh-sftp = "2"
+russh-sftp = "4"
 self-replace = "1"
 semver = "1"
 serde = { version="1",features=["derive"] }
@@ -46,7 +46,7 @@ ctrlc = "3"
 zip = {version="9.9", default-features=false, features=["deflate-flate2-zlib-rs"]}
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "0.3"
+signal-hook = "0.4"
 flate2 = "1"
 tar = {version="0.4", default-features=false}
 
