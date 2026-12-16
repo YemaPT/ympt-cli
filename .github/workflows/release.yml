@@ -48,13 +48,14 @@ jobs:
         with:
           persist-credentials: false
       - id: credentials
-        env: &live_env
-          YEMAPT_AUTH_KEY: ${{ secrets.YEMAPT_AUTH_KEY }}
-          YEMAPT_TEST_TORRENT_IDS: ${{ secrets.YEMAPT_TEST_TORRENT_IDS }}
-          YEMAPT_EXPECTED_UID: ${{ secrets.YEMAPT_EXPECTED_UID }}
+        env:
+          CONFIGURED: ${{ secrets.YEMAPT_AUTH_KEY != '' || secrets.YEMAPT_TEST_TORRENT_IDS != '' || secrets.YEMAPT_EXPECTED_UID != '' }}
         run: |
-          if [[ -z "$YEMAPT_AUTH_KEY$YEMAPT_TEST_TORRENT_IDS$YEMAPT_EXPECTED_UID" ]]; then
+          if [[ "$CONFIGURED" != true ]]; then
             echo 'Live tests skipped (no credentials)' >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$GITHUB_REF_PROTECTED" != true ]]; then
+            echo 'Protect main before enabling live tests.' >&2
+            exit 1
           else
             echo 'enabled=true' >> "$GITHUB_OUTPUT"
           fi
@@ -64,7 +65,10 @@ jobs:
           rustup default stable
           cargo build --locked
       - if: steps.credentials.outputs.enabled == 'true'
-        env: *live_env
+        env:
+          YEMAPT_AUTH_KEY: ${{ secrets.YEMAPT_AUTH_KEY }}
+          YEMAPT_TEST_TORRENT_IDS: ${{ secrets.YEMAPT_TEST_TORRENT_IDS }}
+          YEMAPT_EXPECTED_UID: ${{ secrets.YEMAPT_EXPECTED_UID }}
         run: /usr/bin/python3 tests/prepare_live.py
   build:
     needs: [plan, tests, live]

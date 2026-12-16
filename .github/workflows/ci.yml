@@ -7,6 +7,20 @@ on:
 permissions:
   contents: read
 jobs:
+  security:
+    name: security (${{ matrix.tool }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [gitleaks, cargo-audit, actionlint]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bash ci/security.sh "${{ matrix.tool }}"
   test:
     strategy:
       fail-fast: false
@@ -41,6 +55,7 @@ jobs:
           python tests/interactive.py -v
           sh -n install.sh
           sh tests/install.sh
+          python ci/test_security.py
           bash ci/test_publish.sh
           python tests/benchmark.py
           docker compose config -q
@@ -69,3 +84,21 @@ jobs:
           docker build -t "$YMPT_IMAGE" "$RUNNER_TEMP/cli"
           python3 tests/docker_paths.py -v
           python3 tests/docker_clients.py -v
+
+  gate:
+    name: ympt-ci-required
+    needs: [security, test, docker]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require every test and security check
+        env:
+          SECURITY: ${{ needs.security.result }}
+          TESTS: ${{ needs.test.result }}
+          DOCKER: ${{ needs.docker.result }}
+        run: |
+          test "$SECURITY" = success
+          test "$TESTS" = success
+          test "$DOCKER" = success

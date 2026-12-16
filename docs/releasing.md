@@ -5,7 +5,7 @@
 默认发布目标为 `YemaPT/ympt-cli`，Cargo 包名、命令和配置目录仍为 `ympt`、`ympt`、`~/.ympt`。首次推送含程序代码的 main 会尝试发布 v0.1.0。只想先验证时，可以先禁用发布工作流，或者先推送开发分支运行 CI。
 
 1. 在 GitHub 创建仓库，默认分支选 main。启用 Actions，允许发布任务用 GITHUB_TOKEN 写入仓库内容和 Packages。检查标签规则是否允许该任务创建 `v*`。将主分支及工作流变更纳入审核。
-2. 在 Settings → Environments 新建 `live-test`，Deployment branches and tags 仅选择分支 main。密钥放在此 Environment 内，避免放在仓库级或组织级。启用前检查站点对云主机下载、IP 和客户端版本的要求。
+2. 先完成下文的仓库保护设置，再添加密钥。手动配置时在 Settings → Environments 新建 `live-test`，Deployment branches and tags 仅选择分支 main。密钥放在此 Environment 内，避免放在仓库级或组织级。启用前检查站点对云主机下载、IP 和客户端版本的要求。
 3. 可启用 Immutable Releases。工作流先向草稿上传所有资产，再发布。首次推送 GHCR 后检查软件包可见性，公开下载需将软件包设为 Public。
 
 | Environment Secret | 值 |
@@ -15,6 +15,44 @@
 | YEMAPT_EXPECTED_UID | 预期账号数字 ID |
 
 三个值都没有时，发布摘要会记录跳过真实测试。只填一部分、UID 不符、内容超限、下载超时或辅种失败都会阻止发布。不要把凭证放在工作流输入、仓库文件或命令行。第一次可使用 Actions → Release → Run workflow，选择 main 和 test 验证环境。
+
+## 仓库保护与 PR 审核
+
+首次推送前，先确认 [.github/CODEOWNERS](../.github/CODEOWNERS) 里的邮箱已绑定到拥有仓库写权限的 GitHub 账号。所有文件都要求代码所有者审核，包含测试、工作流、依赖和构建脚本。**默认规则没有绕过者。自己的 PR 需要另一位有写权限的代码所有者批准。** 单人维护时，先安排第二位可信审核人并将其账号追加到同一行，再启用这套规则。仅设置 Git 提交邮箱无法取得审核权限。
+
+在公开的 YemaPT/ympt-cli 已有 main 后，用具有仓库管理权限的账号登录 GitHub CLI。从可信的 main 检出目录执行。请勿在未审核的 PR 代码目录中运行管理脚本。
+
+```sh
+# 只读检查，未满足条件时返回非零
+python3 ci/github_security.py
+# 设置 Actions 权限，创建缺少的环境和规则集，再读回验证
+python3 ci/github_security.py --apply
+```
+
+工具只操作 github.com 上指定的公开仓库，不读取或写入密钥。已存在的同名环境或规则与目标不一致时需要人工核对。组织策略可能限制仓库管理员修改设置。也可以按下表在网页上手动配置。
+
+| 设置位置 | 目标 |
+|---|---|
+| Actions → General | 外部贡献者的 Fork PR 均需批准才运行工作流。默认令牌只读，禁止 Actions 自行批准 PR |
+| Environments → live-test | 仅允许 main 分支，不能加入标签、其他分支或 PR 引用。仅在这里设置三项 Environment Secrets |
+| Rules → Rulesets | 使用 [ympt-main 规则](../.github/main-ruleset.json)。禁止强推和删除，要求 PR、代码所有者审核、最新推送由他人批准、解决全部讨论和更新到最新 main |
+| Required status checks | 选择来自 GitHub Actions 的 `ympt-ci-required`。安全检查、三系统测试矩阵和 Docker 测试都必须成功 |
+
+批准外部工作流运行和批准合并是两个独立操作。Fork PR 不接收真实账号密钥。普通 CI 没有引用 live-test。合并到 main 后，代码可能在真实测试中运行，审核时特别留意网络请求、日志、依赖变化和上传产物。真实测试默认不另设人工批准，以便主干自动发布。配置凭据后若 GitHub 未标记 main 为受保护分支，工作流在执行真实测试前失败。该标记只能判断是否存在保护，具体规则需用上述命令核对。
+
+## 安全检查
+
+三项检查分别运行在独立的只读任务中，工具下载版本与 SHA-256 固定在 [ci/security.sh](../ci/security.sh)。本地已有对应工具时可以运行以下命令。
+
+```sh
+USE_LOCAL_TOOLS=1 bash ci/security.sh gitleaks
+USE_LOCAL_TOOLS=1 bash ci/security.sh cargo-audit
+USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
+```
+
+- Gitleaks 扫描当前提交的完整祖先历史及合并差异，包括已删除文件。启用默认规则和 YemaPT AuthKey 专用规则，输出脱敏。发现真实凭据应先撤销和轮换，再清理历史。
+- cargo audit 根据 RustSec 最新公告检查 Cargo.lock。已知漏洞阻止发布，停止维护等提示保留在日志中。没有忽略任何漏洞编号。
+- Actionlint 检查两个工作流。1.7.12 暂不认识并发队列字段，脚本先单独确认发布工作流存在精确的 `queue: max`，再将去掉该行的内容交给 Actionlint，其他诊断正常阻断。
 
 ## 触发规则
 

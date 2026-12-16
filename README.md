@@ -152,6 +152,8 @@ ympt upgrade --version v0.1.0 -y
 
 `main` 上的程序变更通过测试后自动发布正式版，纯文档更新跳过发版。其他分支通过 GitHub Actions 手动发布预览版。容器用户拉取 `ghcr.io/yemapt/ympt-cli:latest` 或对应分支渠道镜像，并重新创建容器。
 
+提交 PR 时会触发三平台常规测试、Docker 测试、密钥扫描、Rust 依赖审计和工作流检查。外部贡献者可能需要等待维护者批准运行。普通 PR 测试使用模拟账号，无需提供野马密钥。
+
 详细操作见 [发布与密钥配置](docs/releasing.md) 和 [验收说明](TESTING.md)。
 
 ## 许可

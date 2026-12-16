@@ -1,0 +1,9 @@
+title = "ympt-cli"
+[extend]
+useDefault = true
+
+[[rules]]
+id = "yemapt-auth-key"
+description = "YemaPT AuthKey"
+regex = '''\byema_[A-Za-z0-9_-]{24,}'''
+keywords = ["yema_"]
