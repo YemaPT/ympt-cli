@@ -61,7 +61,7 @@ sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
 
 2026-12-15 在 Apple Silicon macOS 上，Rust 11 项、CLI 集成 24 项（含上述四种真实客户端）、远程文件服务 4 项、终端交互 1 项及万条热缓存测试均通过。热缓存示例用时约 0.11 秒，实际时间取决于硬件、网络和缓存状态。macOS Intel 版本还通过了转译环境中的基础集成测试。Linux 两种架构产物经文件检查为静态 ELF，Windows x64 GNU 产物为 PE32+。Windows 未做本机运行验证。
 
-发布流程还需要仓库权限和匹配版本的标签。未上传 Release 或 GHCR，默认仓库名沿用设计稿的 `YemaPT/ympt`。发布到其他位置请设置 `upgrade.repo`、安装脚本的 `YMPT_REPO` 及 Compose 镜像名。
+发布流程会自动创建标签，见[发布说明](docs/releasing.md)。默认仓库名为 `YemaPT/ympt-cli`。发布到其他位置请设置 `upgrade.repo`、安装脚本的 `YMPT_REPO` 及 Compose 镜像名。
 
 ### Linux 和容器补充记录
 

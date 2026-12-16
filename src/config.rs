@@ -360,6 +360,7 @@ pub struct Upgrade {
     pub repo: String,
     pub mirror: Option<String>,
     pub allow_prerelease: bool,
+    pub channel: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -648,6 +649,9 @@ impl Config {
                 .unwrap_or(key);
             anyhow::anyhow!("{path} {} {detail}", location(src, name, &path))
         })?;
+        if let Some(name) = &cfg.upgrade.channel {
+            crate::upgrade::validate_channel(name)?;
+        }
         cfg.raw = raw;
         let s = &mut cfg.yemapt;
         if let Some(path) = &s.auth_key_file {

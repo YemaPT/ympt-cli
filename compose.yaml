@@ -1,6 +1,6 @@
 services:
   ympt:
-    image: "${YMPT_IMAGE:-ghcr.io/yemapt/ympt:latest}"
+    image: "${YMPT_IMAGE:-ghcr.io/yemapt/ympt-cli:latest}"
     user: "${YMPT_USER:-0:0}"
     build: .
     restart: unless-stopped

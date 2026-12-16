@@ -1,9 +1,10 @@
 [package]
 name = "ympt"
 version = "0.1.0"
+license = "GPL-3.0-only"
 edition = "2024"
 description = "YemaPT 辅种与定时巡检"
-repository = "https://github.com/YemaPT/ympt"
+repository = "https://github.com/YemaPT/ympt-cli"
 
 [dependencies]
 anyhow = "1"

@@ -15,6 +15,8 @@ import libtorrent as lt
 import qb_fixture
 from integration import BIN, TestCLI
 
+SITE = "https://www.yemapt.org"
+
 
 def wait_for(check):
     end = time.monotonic() + 30
@@ -59,6 +61,7 @@ def prepare(args, home, n):
 def configure(args, home, client):
     cfg = {
         "yemapt": {
+            "host": SITE,
             "auth_key_file": str(args.key.resolve()),
             "expected_user_id": args.uid,
         },
@@ -108,6 +111,7 @@ def run(args, home, url, password, rpc):
     if tasks():
         raise RuntimeError("Expected an empty test profile")
     cli("config", "check")
+    paused = "paused" if rpc("app/version").startswith(b"v4.") else "stopped"
     hashes = {}
     for n in args.ids:
         source, original, folder, clone = prepare(args, home, n)
@@ -115,17 +119,17 @@ def run(args, home, url, password, rpc):
         body = (
             b'--qa\r\nContent-Disposition: form-data; name="savepath"\r\n\r\n'
             + str(folder).encode()
-            + b'\r\n--qa\r\nContent-Disposition: form-data; name="stopped"\r\n\r\ntrue\r\n'
-            b'--qa\r\nContent-Disposition: form-data; name="torrents"; filename="source.torrent"\r\n\r\n'
+            + f'\r\n--qa\r\nContent-Disposition: form-data; name="{paused}"\r\n\r\ntrue\r\n'.encode()
+            + b'--qa\r\nContent-Disposition: form-data; name="torrents"; filename="source.torrent"\r\n\r\n'
             + clone
             + b"\r\n--qa--\r\n"
         )
         rpc("torrents/add", body, "multipart/form-data; boundary=qa")
         wait_for(
-            lambda h=source: tasks().get(h, {}).get("state", "").startswith("stopped")
+            lambda h=source: tasks().get(h, {}).get("state", "").startswith(paused)
         )
         rpc("torrents/recheck", {"hashes": source})
-        wait_for(lambda h=source: tasks()[h]["state"] == "stoppedUP")
+        wait_for(lambda h=source: tasks()[h]["state"] == paused + "UP")
 
     before = fingerprint(home / "payload")
     hook = ["--info-hash", ",".join(source for source, _ in hashes.values())]
@@ -137,7 +141,7 @@ def run(args, home, url, password, rpc):
     added = cli("seed", "--mode", "cross-seed", "-y", *hook)
     assert added["summary"]["added"] == len(hashes)
     for n, (source, target) in hashes.items():
-        wait_for(lambda h=target: tasks()[h]["state"] == "stoppedUP")
+        wait_for(lambda h=target: tasks()[h]["state"] == paused + "UP")
         rpc("torrents/recheck", {"hashes": target})
         # The WebAPI queues rechecks. Require sustained completion instead
         # of sampling the pre-check state immediately after the POST.
@@ -145,7 +149,7 @@ def run(args, home, url, password, rpc):
 
         def verified(h=target):
             nonlocal stable_since
-            if tasks()[h]["state"] != "stoppedUP":
+            if tasks()[h]["state"] != paused + "UP":
                 stable_since = time.monotonic()
             return time.monotonic() - stable_since > 2
 
@@ -155,7 +159,7 @@ def run(args, home, url, password, rpc):
         assert (
             current[target]["progress"] == 1 and "cross-seed" in current[target]["tags"]
         )
-        print(f"{n} verified")
+        print("qBittorrent verified")
     assert before == fingerprint(home / "payload")
     for cmd in (["check"], ["--mode", "cross-seed", "-y"]):
         result = cli("seed", *cmd, *hook)
@@ -191,7 +195,6 @@ def verify(args, home, client, folder, source, target, complete):
         )
     print(
         client["type"],
-        args.ids[0],
         "verified, both tasks complete, data unchanged, repeated hook skipped",
     )
 

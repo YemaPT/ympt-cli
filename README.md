@@ -1,4 +1,4 @@
-# ympt
+# ympt-cli
 
 YemaPT 辅种命令行工具。扫描 qBittorrent、Transmission、Deluge 或 rTorrent 中的完种任务，按分片内容批量查重。跨站辅种保留外站任务。账号切换仅适用于你有权管理的任务。
 
@@ -136,6 +136,24 @@ docker compose up -d --no-build --pull never
 
 空目录首次启动会写入入门模板并待机。配置文件权限为 0600。Compose 默认以容器内 root 运行，Linux 上建议预先创建可写的 ympt-data 目录并按上例指定宿主机用户，这样普通用户也能编辑模板。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。可在 `daemon.webhook` 配置接收每轮摘要的 HTTP(S) 地址。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
 
-发布工作流由版本标签触发，标签须匹配 Cargo.toml。构建 Linux musl、macOS 和 Windows 二进制、SHA256SUMS、双架构 GHCR 镜像。发布后可运行 `sh install.sh` 安装至 ~/.local/bin。用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。`ympt upgrade --version v0.1.0 --mirror https://example.org/ -y` 会核验从原始发布源获取的 SHA-256 摘要和版本再替换。`--force` 可强制安装。校验和不等于独立签名，请仅选择可信仓库。
+## 安装与升级
 
-开发与测试步骤见 [验收说明](TESTING.md)。
+仓库名为 [YemaPT/ympt-cli](https://github.com/YemaPT/ympt-cli)，命令仍为 `ympt`。正式发布后可从 [Releases](https://github.com/YemaPT/ympt-cli/releases) 下载 Linux musl、macOS 或 Windows 二进制与 SHA256SUMS。也可以在 Linux 和 macOS 运行 `sh install.sh` 安装至 `~/.local/bin`。可用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。
+
+```sh
+ympt upgrade --check
+ympt upgrade --channel dev --check
+ympt upgrade --channel feature-rss
+ympt upgrade --channel stable
+ympt upgrade --version v0.1.0 -y
+```
+
+默认使用正式版。可在配置中写入 `upgrade.channel: dev` 跟踪某一预览渠道，命令行的 `--channel` 仅对当前调用生效。显式切回 stable 可从预览版回退到最近的正式版。旧配置的 `allow_prerelease: true` 仍可用于跨渠道选择最高版本，设置渠道后以渠道为准。分支查询最多检查最近 1000 个发布。升级会验证来自原始发布源的 SHA-256 摘要和候选程序版本，校验和不能替代签名。
+
+`main` 上的程序变更通过测试后自动发布正式版，纯文档更新跳过发版。其他分支通过 GitHub Actions 手动发布预览版。容器用户拉取 `ghcr.io/yemapt/ympt-cli:latest` 或对应分支渠道镜像，并重新创建容器。
+
+详细操作见 [发布与密钥配置](docs/releasing.md) 和 [验收说明](TESTING.md)。
+
+## 许可
+
+项目使用 [GNU GPL v3.0](LICENSE)（GPL-3.0-only）。

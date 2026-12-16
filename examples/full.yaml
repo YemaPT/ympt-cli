@@ -290,6 +290,7 @@ clients:
 upgrade:
   # 可选 GitHub 下载加速镜像前缀（国内 NAS 直连 GitHub Release 较慢时可配置，留空为直连）
   # mirror: "https://ghfast.top/"
+  # channel: stable  # 也可填写 dev、feature-rss 等预览渠道
   allow_prerelease: false
 
 

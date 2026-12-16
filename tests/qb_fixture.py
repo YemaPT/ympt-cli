@@ -94,6 +94,10 @@ def start(root):
         "--no-splash",
         "--confirm-legal-notice",
     ]
+    if Path(cmd[0]).name == "qbittorrent-nox":
+        cmd.remove("--no-splash")
+        if b"v4." in subprocess.check_output([cmd[0], "--version"], timeout=5):
+            cmd.remove("--confirm-legal-notice")
     env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root))
     rpc = api(url)
     proc = subprocess.Popen(

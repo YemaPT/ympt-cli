@@ -7,6 +7,33 @@ use std::{fs, io::IsTerminal, path::Path, process::Command, time::Duration};
 fn version(s: &str) -> Result<Version> {
     Ok(Version::parse(s.trim_start_matches('v'))?)
 }
+pub fn validate_channel(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 48
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "upgrade.channel 应为 stable 或小写字母、数字和连字符组成的分支渠道"
+    );
+    Ok(())
+}
+
+fn candidate(release: &Value, channel: Option<&str>) -> Option<Version> {
+    if release["draft"] == true {
+        return None;
+    }
+    let v = version(release["tag_name"].as_str()?).ok()?;
+    if let Some(name) = channel
+        && (release["prerelease"] != true || v.pre.as_str().split('.').next() != Some(name))
+    {
+        return None;
+    }
+    Some(v)
+}
+
 pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     let repo = &cfg.repo;
     ensure!(
@@ -21,30 +48,43 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()?;
     let base = format!("https://api.github.com/repos/{repo}/releases");
+    let channel = a.channel.as_deref().or(cfg.channel.as_deref());
+    if let Some(name) = channel {
+        validate_channel(name)?;
+    }
     let rel = if let Some(tag) = &a.version {
         version(tag)?;
         http::send(client.get(format!("{base}/tags/{tag}")))?.json()?
-    } else if cfg.allow_prerelease {
-        let releases = http::send(client.get(&base))?.json()?;
-        releases
-            .as_array()
-            .and_then(|a| {
-                a.iter()
-                    .filter(|r| r["draft"] != true)
-                    .filter_map(|r| Some((version(r["tag_name"].as_str()?).ok()?, r)))
-                    .max_by(|a, b| a.0.cmp(&b.0))
-            })
-            .context("没有可用版本")?
-            .1
-            .clone()
+    } else if channel.map_or(cfg.allow_prerelease, |c| c != "stable") {
+        let mut best: Option<(Version, Value)> = None;
+        for page in 1..=10 {
+            let releases =
+                http::send(client.get(format!("{base}?per_page=100&page={page}")))?.json()?;
+            let rows = releases.as_array().context("发布列表格式错误")?;
+            for row in rows {
+                if let Some(v) = candidate(row, channel)
+                    && best.as_ref().is_none_or(|(prev, _)| v > *prev)
+                {
+                    best = Some((v, row.clone()));
+                }
+            }
+            if rows.len() < 100 {
+                break;
+            }
+        }
+        best.context("最近 1000 个发布中没有对应渠道的版本")?.1
     } else {
         http::send(client.get(format!("{base}/latest")))?.json()?
     };
     let tag = rel["tag_name"].as_str().context("缺少 tag_name")?;
     let latest = version(tag)?;
     let current = version(env!("CARGO_PKG_VERSION"))?;
-    let mut result = json!({"current":current.to_string(),"target":tag,"notes":rel["body"],"updated":false,"available":latest>current});
-    if a.check || (!a.force && latest <= current && a.version.is_none()) {
+    let switching = a.channel.is_some()
+        && !current.pre.is_empty()
+        && a.channel.as_deref() != current.pre.as_str().split('.').next();
+    let available = latest > current || switching;
+    let mut result = json!({"current":current.to_string(),"target":tag,"notes":rel["body"],"updated":false,"available":available});
+    if a.check || (!a.force && !available && a.version.is_none()) {
         return Ok(result);
     }
     if Path::new("/.dockerenv").exists() && !a.force {
@@ -154,4 +194,28 @@ mod tests {
         assert_eq!(fs::read(copy)?, CANDIDATE);
         Ok(())
     }
+}
+
+#[test]
+fn release_channels() -> Result<()> {
+    let row = json!({"tag_name":"v0.1.4-dev.10.gabcdef1","prerelease":true});
+    assert!(candidate(&row, Some("feature")).is_none());
+    assert!(
+        candidate(
+            &json!({"tag_name":"v0.1.4","prerelease":false}),
+            Some("dev")
+        )
+        .is_none()
+    );
+    assert!(
+        candidate(
+            &json!({"tag_name":"v0.1.4-dev.12.gabc","draft":true,"prerelease":true}),
+            Some("dev")
+        )
+        .is_none()
+    );
+    let v = candidate(&row, Some("dev")).context("dev")?;
+    assert!(v > version("0.1.4-dev.9.gdeadbee")? && v < version("0.1.4")?);
+    assert!(validate_channel("feature-rss").is_ok() && validate_channel("../dev").is_err());
+    Ok(())
 }

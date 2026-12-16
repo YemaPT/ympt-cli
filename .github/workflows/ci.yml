@@ -1,5 +1,9 @@
 name: CI
-on: [push, pull_request]
+on:
+  workflow_call:
+  pull_request:
+  push:
+    branches-ignore: [main]
 permissions:
   contents: read
 jobs:
@@ -7,30 +11,61 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          components: rustfmt, clippy
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+      - run: rustup default stable
+      - run: rustup component add clippy rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
-      - run: python tests/integration.py -v
+      - run: python ci/test_version.py
+      - if: runner.os != 'Linux'
+        run: python tests/integration.py -v
+      - if: runner.os == 'Linux'
+        run: sh ci/downloaders.sh
       - if: runner.os == 'Linux'
         run: |
+          /usr/bin/python3 tests/integration.py -v
+          /usr/bin/python3 tests/live_offline.py -v
           python -m pip install asyncssh pyftpdlib pyopenssl pexpect
           python tests/remote.py -v
           python tests/interactive.py -v
-          sudo apt-get update
-          sudo apt-get install -y transmission-daemon
-          YMPT_TRANSMISSION=$(command -v transmission-daemon) python tests/integration.py TestCLI.test_transmission_real
           sh -n install.sh
           sh tests/install.sh
+          bash ci/test_publish.sh
           python tests/benchmark.py
           docker compose config -q
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      YMPT_BIN: target/x86_64-unknown-linux-musl/debug/ympt
+      YMPT_IMAGE: ympt:ci
+      YMPT_TR_IMAGE: ympt-clients:ci
+      YMPT_BT_IMAGE: ympt-clients:ci
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: sh ci/downloaders.sh
+      - run: |
+          sudo apt-get install -y musl-tools
+          rustup default stable
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --locked --target x86_64-unknown-linux-musl
+          docker build -f ci/Dockerfile.clients -t "$YMPT_BT_IMAGE" ci
+          mkdir -p "$RUNNER_TEMP/cli"
+          cp "$YMPT_BIN" "$RUNNER_TEMP/cli/ympt"
+          sed -n '/^FROM scratch/,$p' Dockerfile | sed 's|COPY --from=build /ympt|COPY ympt|' > "$RUNNER_TEMP/cli/Dockerfile"
+          docker build -t "$YMPT_IMAGE" "$RUNNER_TEMP/cli"
+          python3 tests/docker_paths.py -v
+          python3 tests/docker_clients.py -v

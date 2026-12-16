@@ -87,6 +87,12 @@ pub struct UpgradeArgs {
     pub check: bool,
     #[arg(long)]
     pub version: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "version",
+        help = "stable 或预览分支渠道，如 dev"
+    )]
+    pub channel: Option<String>,
     #[arg(long)]
     pub mirror: Option<String>,
     #[arg(short, long)]

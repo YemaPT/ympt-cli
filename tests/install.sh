@@ -3,9 +3,11 @@
 set -eu
 base=$(mktemp -d)
 trap 'rm -rf "$base"' EXIT
-export PATH="$base:$PATH" YMPT_INSTALL_DIR="$base/bin" YMPT_VERSION=v0.1.0
-export YMPT_MIRROR=https://mirror.invalid/ YMPT_REPO=YemaPT/ympt
+export PATH="$base:$PATH" YMPT_INSTALL_DIR="$base/bin"
+export YMPT_MIRROR=https://mirror.invalid/ YMPT_REPO=YemaPT/ympt-cli
 export fixture="${YMPT_BIN:-target/debug/ympt}"
+YMPT_VERSION="v$("$fixture" --version | cut -d " " -f2)"
+export YMPT_VERSION
 case "$(uname -m)" in
   x86_64|amd64) arch=x86_64 ;;
   aarch64|arm64) arch=aarch64 ;;

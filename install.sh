@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 umask 077
-repo=${YMPT_REPO:-YemaPT/ympt}
+repo=${YMPT_REPO:-YemaPT/ympt-cli}
 dest=${YMPT_INSTALL_DIR:-"$HOME/.local/bin"}
 tag=${YMPT_VERSION:-latest}
 mirror=${YMPT_MIRROR:-}

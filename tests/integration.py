@@ -1103,7 +1103,7 @@ class TestCLI(unittest.TestCase):
             self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
 
     @unittest.skipUnless(
-        os.environ.get("YMPT_QB"), "set YMPT_QB to a qBittorrent 5 executable"
+        os.environ.get("YMPT_QB"), "set YMPT_QB to a qBittorrent executable"
     )
     def test_qb_real(self):
         import qb_fixture
@@ -1121,6 +1121,8 @@ class TestCLI(unittest.TestCase):
                 + SOURCE
                 + b"\r\n--data--\r\n"
             )
+            if rpc("app/version").startswith(b"v4."):
+                body = body.replace(b'name="stopped"', b'name="paused"')
             rpc("torrents/add", body, "multipart/form-data; boundary=data")
 
             def torrents():
