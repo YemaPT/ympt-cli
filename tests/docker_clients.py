@@ -160,7 +160,10 @@ class Clients(DockerHarness):
     def deluge(self, topology):
         self.start("deluge", topology)
         self.client["password"] = "deluge"
-        core = str(port())
+        # The OS can recycle the web port immediately after the probe closes.
+        core = port()
+        while core == self.port:
+            core = port()
         (self.root / "core.conf").write_text(
             json.dumps({"file": 1, "format": 1})
             + "\n"
@@ -181,19 +184,21 @@ class Clients(DockerHarness):
             """deluged -d -c "$HOME" -i 127.0.0.1 -u 127.0.0.1 -p "$1" &
             daemon=$!
             trap 'kill "$daemon"; wait; exit' TERM
-            while [ ! -f "$HOME/auth" ]; do kill -0 "$daemon"; sleep 0.1; done
+            while [ ! -s "$HOME/auth" ]; do kill -0 "$daemon"; sleep 0.1; done
             deluge-web -d -c "$HOME" -i "$2" -p "$3" &
             web=$!
             trap 'kill "$daemon" "$web"; wait' TERM
             wait""",
             "launch",
-            core,
+            str(core),
             self.bind,
             str(self.port),
         )
         ready, rpc = it.TestCLI.deluge_rpc(self, url)
-        self.until(ready)
-        ok, host = rpc("web.add_host", "127.0.0.1", int(core))
+        # Both processes must start before the first RPC. A cold container on a
+        # busy runner may need more than the default polling budget.
+        self.until(ready, timeout=40)
+        ok, host = rpc("web.add_host", "127.0.0.1", core)
         self.assertTrue(ok, host)
         rpc("web.connect", host)
         self.until(lambda: rpc("web.connected"))

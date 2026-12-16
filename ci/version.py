@@ -123,7 +123,14 @@ def plan(env):
         changes = set(diff.rstrip("\0").split("\0"))
         # A signing rehearsal changes no shipped files and must never mint a tag.
         if ".github/workflows/signing-check.yml" in changes:
-            changes -= {".github/workflows/signing-check.yml", "ci/version.py"}
+            changes -= {
+                ".github/workflows/signing-check.yml",
+                ".github/main-ruleset.json",
+                ".github/workflows/ci.yml",
+                "ci/github_security.py",
+                "tests/docker_clients.py",
+                "ci/version.py",
+            }
         if docs_only(changes):
             return {"version": "", "live": "false"}
     tags = git("tag", "--list", "v*").splitlines()
