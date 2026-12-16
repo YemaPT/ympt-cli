@@ -17,16 +17,16 @@ Use the stable installer once [Releases](https://github.com/YemaPT/ympt-cli/rele
 **Linux / macOS**
 
 ```sh
-ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+ympt_tag=v0.1.0-dev.9.g9eef5c1; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.9.g9eef5c1'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v }
 ```
 
-The preview command updates PATH in this terminal. Add .local/bin under your home directory to PATH for new sessions. Use the matching Release instructions for other versions.
+The installer configures PATH for the default install directory. On Unix, follow the activation prompt or open a new terminal. Use the matching Release instructions for other versions.
 
 ### Stable (after the first stable release)
 

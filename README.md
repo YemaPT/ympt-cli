@@ -25,16 +25,16 @@
 **Linux / macOS**
 
 ```sh
-ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+ympt_tag=v0.1.0-dev.9.g9eef5c1; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
 ```
 
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.9.g9eef5c1'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v }
 ```
 
-预览版命令在当前终端生效。新终端找不到命令时，请将用户目录下的 `.local/bin` 加入 PATH。其他版本使用对应 Release 页的命令。
+安装器会按需设置用户 PATH。新终端找不到命令时，请将用户目录下的 `.local/bin` 加入 PATH。其他版本使用对应 Release 页的命令。
 
 ### 正式版（首次发布后）
 

@@ -19,7 +19,7 @@ Linux 和 macOS 用 `uname -m` 查看架构。`x86_64` 选 x64，`aarch64` 和 `
 正式版发布后可使用 [首页的一键安装命令](https://github.com/YemaPT/ympt-cli#一键安装)，或从对应 Release 复制带版本的命令。下方示例固定在已发布的预览版，便于下载后先检查脚本。
 
 ```sh
-tag=v0.1.0-dev.7.g7413c9f
+tag=v0.1.0-dev.9.g9eef5c1
 curl -fSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$tag/install.sh" -o install.sh
 ```
 
@@ -30,7 +30,7 @@ YMPT_VERSION="$tag" sh install.sh
 
 ### PATH 与新终端
 
-上面示例中的旧版脚本不会自动配置 PATH。本分支的安装脚本在安装成功后检查 PATH。默认目录 `$HOME/.local/bin` 缺失时，脚本按调用它的 Shell 追加配置，识别失败时参考 `$SHELL`。重复安装不会重复追加。
+安装脚本在安装成功后检查 PATH。默认目录 `$HOME/.local/bin` 缺失时，脚本按调用它的 Shell 追加配置，识别失败时参考 `$SHELL`。重复安装不会重复追加。
 
 - Zsh 使用 `.zshrc`，支持已导出的 `ZDOTDIR`。
 - Bash 使用 `~/.bashrc`，并按登录顺序选择 `~/.bash_profile`、`~/.bash_login` 或 `~/.profile`。
@@ -46,7 +46,7 @@ YMPT_VERSION="$tag" sh install.sh
 在 PowerShell 的空目录中下载脚本并检查。
 
 ```powershell
-$tag = 'v0.1.0-dev.7.g7413c9f'
+$tag = 'v0.1.0-dev.9.g9eef5c1'
 Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$tag/install.ps1" -OutFile install.ps1 -ErrorAction Stop
 ```
 
@@ -55,7 +55,7 @@ Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "https://raw.githubusercontent
 & "$HOME\.local\bin\ympt.exe" --version
 ```
 
-示例中的旧版安装器需要手动将 `$HOME\.local\bin` 加入 PATH。新版 PowerShell 安装器自动设置当前进程和用户 PATH。`-NoModifyPath` 可禁用该行为。指定 `-InstallDir` 自定义目录时，需同时使用 `-AddToPath` 才会修改 PATH。x64 可选 `-Toolchain gnu`。如果程序被占用，先停止 `ympt daemon` 再安装。执行策略限制脚本时可校验 ZIP 后手动安装。
+PowerShell 安装器自动设置当前进程和用户 PATH。`-NoModifyPath` 可禁用该行为。指定 `-InstallDir` 自定义目录时，需同时使用 `-AddToPath` 才会修改 PATH。x64 可选 `-Toolchain gnu`。如果程序被占用，先停止 `ympt daemon` 再安装。执行策略限制脚本时可校验 ZIP 后手动安装。
 
 ## Docker 和源码
 
