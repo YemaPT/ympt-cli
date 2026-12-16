@@ -101,6 +101,7 @@ def plan(env):
                 ".github/main-ruleset.json",
                 ".github/workflows/ci.yml",
                 "ci/github_security.py",
+                "tests/docker_clients.py",
                 "ci/version.py",
             }
         if docs_only(changes):
