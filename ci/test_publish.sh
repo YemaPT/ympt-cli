@@ -42,10 +42,12 @@ command -v minisign >/dev/null
 ed25519=
 if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
 minisign -G $ed25519 -W -p "$root/pub" -s "$root/key" >/dev/null
-export GITHUB_REF_PROTECTED=true
 YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 pub)
 YMPT_MINISIGN_PRIVATE_KEY=$(cat key)
 export YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
+minisign -G $ed25519 -W -p "$root/other.pub" -s "$root/other.key" >/dev/null
+if YMPT_MINISIGN_PUBLIC_KEY="$(tail -1 other.pub)" bash publish.sh 2>/dev/null; then exit 1; fi
+test ! -s log
 bash publish.sh
 minisign -Vm dist/SHA256SUMS -P "$YMPT_MINISIGN_PUBLIC_KEY"
 grep -Fxq '# ympt v0.1.4' dist/SHA256SUMS

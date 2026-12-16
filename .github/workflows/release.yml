@@ -84,7 +84,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, asset: linux-x64, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, asset: linux-arm64, target: aarch64-unknown-linux-musl }
-          - { os: macos-latest, asset: macos-arm64, target: aarch64-apple-darwin }
+          - { os: macos-15, asset: macos-arm64, target: aarch64-apple-darwin }
           - { os: macos-15-intel, asset: macos-x64, target: x86_64-apple-darwin }
           - { os: windows-11-arm, asset: windows-arm64-msvc, target: aarch64-pc-windows-msvc, ext: .exe }
           - { os: windows-latest, asset: windows-x64-msvc, target: x86_64-pc-windows-msvc, ext: .exe }

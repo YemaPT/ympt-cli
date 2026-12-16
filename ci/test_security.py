@@ -188,6 +188,15 @@ class Workflow(unittest.TestCase):
                 ):
                     self.assertIn(flag, line)
 
+    def test_rehearsal(self):
+        workflow = Path(".github/workflows/signing-check.yml").read_text()
+        self.assertIn("permissions: {}", workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
+        self.assertIn("environment: release-signing", workflow)
+        self.assertIn("minisign -Vm", workflow)
+        for forbidden in ("checkout@", "upload-artifact", "gh release", "publish.sh"):
+            self.assertNotIn(forbidden, workflow)
+
     def test_signing(self):
         release = Path(".github/workflows/release.yml").read_text()
         before, publish = release.split("  publish:\n")
