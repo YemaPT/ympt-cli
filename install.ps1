@@ -7,7 +7,14 @@ param(
     [ValidateSet('msvc','gnu')][string]$Toolchain = 'msvc'
 )
 $ErrorActionPreference = 'Stop'
-if (-not [Environment]::Is64BitOperatingSystem) { throw 'Requires x64 Windows' }
+# Read the native machine type even in an emulated x64 PowerShell process.
+$machine = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE
+$arch = switch ($machine) {
+    'AMD64' { 'x64' }
+    'ARM64' { 'arm64' }
+    default { throw 'Requires x64 or ARM64 Windows' }
+}
+if ($arch -eq 'arm64' -and $Toolchain -eq 'gnu') { throw 'Windows ARM64 requires MSVC' }
 if ($Version -notmatch '^(latest|v\d+\.\d+\.\d+(-[a-z0-9.-]+)?)$') { throw 'Invalid version' }
 if ($Mirror) {
     if ($Mirror -notmatch '^https://') { throw 'Mirror must use HTTPS' }
@@ -15,7 +22,7 @@ if ($Mirror) {
 }
 $repo = 'https://github.com/YemaPT/ympt-cli/releases'
 $base = if ($Version -eq 'latest') { "$repo/latest/download" } else { "$repo/download/$Version" }
-$name = "ympt-windows-x64-$Toolchain.zip"
+$name = "ympt-windows-$arch-$Toolchain.zip"
 $null = New-Item -ItemType Directory -Force -Path $InstallDir
 $work = Join-Path $InstallDir ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory -Path $work

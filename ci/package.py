@@ -1,4 +1,4 @@
-"""Package the six smoke-tested artifacts and write the exact upload list."""
+"""Package the seven smoke-tested artifacts and write the exact upload list."""
 
 import tarfile
 import zipfile
@@ -42,6 +42,7 @@ if __name__ == "__main__":
     for system, os_name in [("unknown-linux-musl", "linux"), ("apple-darwin", "macos")]:
         for arch, cpu in [("x86_64", "x64"), ("aarch64", "arm64")]:
             print(package(DIST / f"ympt-{arch}-{system}", f"{os_name}-{cpu}"))
+    print(package(DIST / "ympt-aarch64-pc-windows-msvc.exe", "windows-arm64-msvc"))
     for toolchain in ("msvc", "gnu"):
         print(
             package(

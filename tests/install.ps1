@@ -1,6 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $fixture = if ($env:YMPT_BIN) { $env:YMPT_BIN } else { (Resolve-Path 'target/debug/ympt.exe').Path }
 $tool = 'msvc'
+$expectedArch = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'x64' }
+$bytes = [IO.File]::ReadAllBytes($fixture)
+$machineType = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 60) + 4)
+$expectedMachine = if ($expectedArch -eq 'arm64') { 0xAA64 } else { 0x8664 }
+if ($machineType -ne $expectedMachine) { throw "Wrong PE architecture for $expectedArch" }
 $version = 'v' + (& $fixture --version).Split(' ')[1]
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $env:YMPT_MINISIGN_PUBLIC_KEY = if ($version -match '-') { 'unused-preview-key' } else { '' }
@@ -8,7 +13,7 @@ function Invoke-WebRequest {
     param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec, [string]$OutFile)
     if ($TimeoutSec -le 0) { throw 'No timeout' }
     $base = "https://github.com/YemaPT/ympt-cli/releases/download/$version"
-    $name = "ympt-windows-x64-$tool.zip"
+    $name = "ympt-windows-$expectedArch-$tool.zip"
     if ($Uri -eq "$base/SHA256SUMS") {
         Set-Content -LiteralPath $OutFile -Value "$expectedHash  $name" -Encoding ascii
     } elseif ($Uri -eq "https://mirror.invalid/$base/$name") {
@@ -26,9 +31,18 @@ try {
     $params = @{ Version = $version; InstallDir = $dir; Mirror = 'https://mirror.invalid' }
     & ./install.ps1 @params
     & ./install.ps1 @params
-    $tool = 'gnu'
-    $params.Toolchain = $tool
-    & ./install.ps1 @params
+    if ($expectedArch -eq 'arm64') {
+        try {
+            & ./install.ps1 @params -Toolchain gnu
+            throw 'Accepted GNU on ARM64'
+        } catch {
+            if ($_.Exception.Message -ne 'Windows ARM64 requires MSVC') { throw }
+        }
+    } else {
+        $tool = 'gnu'
+        $params.Toolchain = $tool
+        & ./install.ps1 @params
+    }
     $expectedHash = '0' * 64
     try {
         & ./install.ps1 @params

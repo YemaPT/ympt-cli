@@ -198,6 +198,7 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         "aarch64-unknown-linux-musl" | "aarch64-unknown-linux-gnu" => "ympt-linux-arm64.tar.gz",
         "x86_64-apple-darwin" => "ympt-macos-x64.tar.gz",
         "aarch64-apple-darwin" => "ympt-macos-arm64.tar.gz",
+        "aarch64-pc-windows-msvc" => "ympt-windows-arm64-msvc.zip",
         "x86_64-pc-windows-msvc" => "ympt-windows-x64-msvc.zip",
         "x86_64-pc-windows-gnu" => "ympt-windows-x64-gnu.zip",
         _ => anyhow::bail!("当前平台没有对应的发布包"),

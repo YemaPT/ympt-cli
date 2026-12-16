@@ -30,12 +30,12 @@ echo manual >dist/extras/man/man1/ympt.1
 export GH_TOKEN=placeholder GITHUB_REPOSITORY=YemaPT/ympt-cli GITHUB_ACTOR=test
 export GITHUB_SHA="$(git rev-parse HEAD)" GITHUB_RUN_NUMBER=42 GITHUB_SERVER_URL=https://github.com
 export VERSION=0.1.4 GITHUB_REF_NAME=main CHANNEL=stable
-for f in ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe; do echo "$f" > "dist/$f"; done
+for f in ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe ympt-aarch64-pc-windows-msvc.exe; do echo "$f" > "dist/$f"; done
 bash publish.sh
 grep -q 'release create v0.1.4 --draft' log
 grep -q 'ympt-cli:latest' log
 grep -q 'release edit v0.1.4 --draft=false --latest=true' log
-test "$(wc -l < dist/SHA256SUMS)" -eq 6
+test "$(wc -l < dist/SHA256SUMS)" -eq 7
 if command -v minisign >/dev/null; then
   ed25519=
   if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
@@ -64,6 +64,7 @@ expected = {
     "ympt-linux-arm64.tar.gz": "ympt-aarch64-unknown-linux-musl",
     "ympt-macos-x64.tar.gz": "ympt-x86_64-apple-darwin",
     "ympt-macos-arm64.tar.gz": "ympt-aarch64-apple-darwin",
+    "ympt-windows-arm64-msvc.zip": "ympt-aarch64-pc-windows-msvc.exe",
     "ympt-windows-x64-msvc.zip": "ympt-x86_64-pc-windows-msvc.exe",
     "ympt-windows-x64-gnu.zip": "ympt-x86_64-pc-windows-gnu.exe",
 }
@@ -92,12 +93,12 @@ grep -Fxq "ympt v$VERSION (Preview: dev)" dist/title
 grep -q "compare/v0.1.0-dev.3.g9eba2a2...v$VERSION" dist/notes.md
 grep -q "next change" dist/notes.md
 if grep -q 'first change' dist/notes.md; then exit 1; fi
-test "$(wc -l < dist/SHA256SUMS)" -eq 6
+test "$(wc -l < dist/SHA256SUMS)" -eq 7
 grep -q "dev.3 用户" dist/notes.md
 git tag "v$VERSION"
 export GITHUB_RUN_NUMBER=43 VERSION="${VERSION/.42./.43.}"
 bash publish.sh
-test "$(wc -l < dist/SHA256SUMS)" -eq 6
+test "$(wc -l < dist/SHA256SUMS)" -eq 7
 grep -q 'ympt-cli:dev' log
 if grep -q 'ympt-cli:latest' log; then exit 1; fi
 grep -q -- '--latest=false' log

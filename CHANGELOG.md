@@ -10,6 +10,8 @@
 
 ### 新增
 
+- 新增 Windows ARM64 原生 MSVC 包，PowerShell 自动选择架构。同步升级 SQLite、SSH 文件传输、FTP 和构建工具，日志与时间戳改用 Jiff。
+
 - 各平台压缩包内含程序、Shell 补全、Man 手册和许可证。安装脚本与自升级先校验压缩包，再提取程序。Windows 默认 MSVC，也支持 GNU。
 - 发布页提供指定版本的安装、升级和 Docker 命令，并按渠道列出提交。
 

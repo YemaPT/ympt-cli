@@ -56,7 +56,7 @@ def notes(repo, version, channel, sha, previous):
 curl -fsSL --max-time 60 {source}/install.sh -o install.sh && YMPT_VERSION={tag} sh install.sh
 ```
 
-**Windows x64** · 默认 MSVC ZIP，使用 GNU 版可追加 `-Toolchain gnu`
+**Windows x64 / ARM64** · 自动检测架构，默认安装 MSVC。x64 使用 GNU 版可追加 `-Toolchain gnu`
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 {source}/install.ps1 -OutFile install.ps1 -ErrorAction Stop
