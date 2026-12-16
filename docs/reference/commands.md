@@ -5,7 +5,7 @@
 | 命令 | 用途 |
 | --- | --- |
 | `ympt config` | 显示配置、数据库和日志路径及脱敏生效配置。`--reveal` 显示敏感值 |
-| `ympt config init --template --full -o full.yaml` | 输出带中文注释的[完整配置](https://github.com/YemaPT/ympt-cli/blob/dev/examples/full.yaml)，包含示例地址和局部覆盖 |
+| `ympt config init --template --full -o full.yaml` | 输出带中文注释的[完整配置](https://github.com/YemaPT/ympt-cli/blob/main/examples/full.yaml)，包含示例地址和局部覆盖 |
 | `ympt config init --from-legacy ~/.yema` | 转换旧版 setting.json，合并 infoPieces.cache 和 qb_torrent.cache 的有效分片记录，保留旧目录 |
 | `ympt config check --offline` | 检查 YAML、字段、类型、枚举、单位和范围 |
 | `ympt config check --client qb-nas` | 额外实测账号、站点查询、下载器、读写权限及最多三条完种样本 |
@@ -31,3 +31,5 @@ ympt --json seed check --refresh
 ```
 
 `--client` 与 `--info-hash` 可用逗号分隔多个值。脚本请参考 [JSON 和退出码](./json.md)。`--help` 展示当前安装版本支持的参数，`ympt man` 输出手册。
+
+查询最近运行情况请看 [缓存与历史](../features/cache.md)，例如 `ympt cache history --failed --json`。

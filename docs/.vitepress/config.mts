@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitepress'
 
 const repo = 'https://github.com/YemaPT/ympt-cli'
+const branch = process.env.GITHUB_REF_NAME === 'main' ? 'main' : 'dev'
 const groups = [
   ['从这里开始', [
     ['第一次辅种', 'guide/getting-started'], ['安装', 'guide/installation'],
@@ -59,7 +60,7 @@ export default defineConfig({
         sidebar: groups.map(([text, links]) => ({
           text, items: links.map(([text, href]) => ({ text, link: '/' + href }))
         })),
-        editLink: { pattern: repo + '/edit/dev/docs/:path', text: '在 GitHub 上改进此页' },
+        editLink: { pattern: repo + '/edit/' + branch + '/docs/:path', text: '在 GitHub 上改进此页' },
         outline: { label: '本页目录' }, docFooter: { prev: '上一页', next: '下一页' },
         lastUpdated: { text: '最近更新' }, sidebarMenuLabel: '打开目录', returnToTopLabel: '返回顶部'
       }

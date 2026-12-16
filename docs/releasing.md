@@ -18,7 +18,7 @@
 
 ## 仓库保护与 PR 审核
 
-首次推送前，先确认 [.github/CODEOWNERS](https://github.com/YemaPT/ympt-cli/blob/dev/.github/CODEOWNERS) 里的邮箱已绑定到拥有仓库写权限的 GitHub 账号。所有文件都要求代码所有者审核，包含测试、工作流、依赖和构建脚本。**默认规则没有绕过者。自己的 PR 需要另一位有写权限的代码所有者批准。** 单人维护时，先安排第二位可信审核人并将其账号追加到同一行，再启用这套规则。仅设置 Git 提交邮箱无法取得审核权限。
+单人维护阶段，main 的每次变更都必须通过 PR 和 `ympt-ci-required`，管理员同样适用。无需他人审批。保留 [.github/CODEOWNERS](https://github.com/YemaPT/ympt-cli/blob/main/.github/CODEOWNERS) 作为审核分工参考。增加可信维护者后可启用独立审批。
 
 在公开的 YemaPT/ympt-cli 已有 main 后，用具有仓库管理权限的账号登录 GitHub CLI。从可信的 main 检出目录执行。请勿在未审核的 PR 代码目录中运行管理脚本。
 
@@ -35,7 +35,7 @@ python3 ci/github_security.py --apply
 |---|---|
 | Actions → General | 外部贡献者的 Fork PR 均需批准才运行工作流。默认令牌只读，禁止 Actions 自行批准 PR |
 | Environments → live-test | 仅允许 main 分支，不能加入标签、其他分支或 PR 引用。仅在这里设置三项 Environment Secrets |
-| Rules → Rulesets | 使用 [ympt-main 规则](https://github.com/YemaPT/ympt-cli/blob/dev/.github/main-ruleset.json)。禁止强推和删除，要求 PR、代码所有者审核、最新推送由他人批准、解决全部讨论和更新到最新 main |
+| Branches 或 Rulesets | 使用经典保护或 [ympt-main 规则](https://github.com/YemaPT/ympt-cli/blob/main/.github/main-ruleset.json)。禁止绕过、强推和删除，要求 PR、零个必需批准和更新到最新 main |
 | Required status checks | 选择来自 GitHub Actions 的 `ympt-ci-required`。文档、安全检查、三系统测试矩阵和 Docker 测试都必须成功 |
 
 批准外部工作流运行和批准合并是两个独立操作。Fork PR 不接收真实账号密钥。普通 CI 没有引用 live-test。合并到 main 后，代码可能在真实测试中运行，审核时特别留意网络请求、日志、依赖变化和上传产物。真实测试默认不另设人工批准，以便主干自动发布。配置凭据后若 GitHub 未标记 main 为受保护分支，工作流在执行真实测试前失败。该标记只能判断是否存在保护，具体规则需用上述命令核对。
@@ -48,7 +48,7 @@ Ubuntu 24.04 运行器通过 `ci/apt-install.sh` 临时指定官方软件源和 
 
 ## 安全检查
 
-三项检查分别运行在独立的只读任务中，工具下载版本与 SHA-256 固定在 [ci/security.sh](https://github.com/YemaPT/ympt-cli/blob/dev/ci/security.sh)。本地已有对应工具时可以运行以下命令。
+三项检查分别运行在独立的只读任务中，工具下载版本与 SHA-256 固定在 [ci/security.sh](https://github.com/YemaPT/ympt-cli/blob/main/ci/security.sh)。本地已有对应工具时可以运行以下命令。
 
 ```sh
 USE_LOCAL_TOOLS=1 bash ci/security.sh gitleaks
@@ -62,7 +62,7 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 ## 文档站部署
 
-预览期站点从 dev 发布。README、站点源码或构建配置变化时运行 Pages 工作流。GitHub Pages 的 Source 选择 GitHub Actions。构建任务只读仓库，部署任务仅上传静态文件，不使用站点凭据。项目路径是 /ympt-cli/。修改文档不生成 CLI 标签。
+Pages 工作流支持手动触发。main 尚未包含该工作流时由 dev 发布预览手册。合入后只有 main 可部署，dev 继续构建验证。请同步将 github-pages 环境收紧到 main。文档任务不使用站点凭据。
 
 ## 触发规则
 
@@ -97,6 +97,10 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 1. 从可信环境离线生成独立 Minisign 密钥对。CLI 验证器使用 Ed25519。Minisign 2.x 用 `minisign -G -E -W`，旧版用 `minisign -G -W`，两者都生成无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
 2. 仓库变量 `YMPT_MINISIGN_PUBLIC_KEY` 放公钥文件第二行。Environment `release-signing` 仅允许受保护的 main 分支，Secret `YMPT_MINISIGN_PRIVATE_KEY` 放完整多行私钥。`ci/github_security.py` 会检查或初始化此环境及 live-test 的分支限制。preview 环境不存放任何密钥。建议对签名环境额外要求人工审核。
-3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本和七个平台压缩包的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。显式指定预览标签或跟踪 dev 时，安装脚本和 CLI 均直接从 GitHub HTTPS 获取 SHA256SUMS，校验后再安装。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
+3. 正式发布的七种二进制均内置公钥。main 缺公钥、缺私钥、分支未保护或签名不匹配时停止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本与归档摘要。预览版只使用 GitHub HTTPS 提供的摘要，不使用签名私钥。
 4. 公钥需通过独立可信渠道分发。安装脚本支持环境变量 `YMPT_MINISIGN_PUBLIC_KEY`，签名模式依赖本机 minisign。CLI 有内置验证器，未内置公钥时可配置 `upgrade.public_key`。正式版签名验证失败不会退回无签名下载。`upgrade.proxy` 单独控制升级流量。镜像应支持 GitHub 的 latest/download 和 download/vX.Y.Z 路径。降级需显式 `--force`，切换预览渠道除外。
 5. 换钥前用旧钥签发过渡版本并在该版本编入新公钥。当前自动发布任务要求同一把公钥验签，需要为过渡版本单独审核构建和签名流程。密钥泄露时立即停发、撤销并通过独立渠道公布新公钥，提示用户手工重装。镜像仍可隐藏最新版本，首次安装请独立核对版本。
+
+## 验证签名配置
+
+Actions 中选择 Signing rehearsal，在受保护的 main 分支手动运行。演练只签署含提交号和任务编号的临时挑战文件，验证后清除。它不检出仓库、不访问真实账号、不上传资产、不产生版本。演练工作流首次合入 main 时会自动运行。

@@ -1,6 +1,6 @@
 # 升级与切换渠道
 
-目前请使用下方预览渠道。只有已发布正式版后，不带参数的检查才可用。
+先查看 [Releases](https://github.com/YemaPT/ympt-cli/releases) 是否已有 Latest。只有预览版时使用 `--channel dev`。
 
 默认使用正式版。可在配置中写入 `upgrade.channel: dev` 跟踪某一预览渠道，命令行的 `--channel` 仅对当前调用生效。显式切回 stable 可从预览版回退到最近的正式版。旧配置的 `allow_prerelease: true` 仍可用于跨渠道选择最高版本，设置渠道后以渠道为准。分支查询最多检查最近 1000 个发布。正式版有可信公钥时，先验证 Minisign 签名，再校验文件 SHA-256 和候选程序版本，镜像可覆盖全部下载。无公钥或选择预览渠道时仍从 GitHub 直取校验和。详见[签名与换钥](../releasing.md#发布签名)。
 

@@ -76,3 +76,13 @@ daemon:
 | discord | Discord Webhook 地址 |
 
 需要额外动态签名的机器人可通过自己的受信网关转发。默认不会向第三方推送任何消息。
+
+## 单独代理出站通知
+
+```yaml
+daemon:
+  webhook: "${YMPT_NOTIFY_URL}"
+  notify_proxy: "http://192.168.1.2:7890"
+```
+
+`daemon.notify_proxy` 仅用于发送通知，支持热重载，沿用站点超时。可以用 `YMPT__DAEMON__NOTIFY_PROXY` 覆盖。不要在公开配置中填写代理密码。设置该字段不会改变下载器、站点 API 和升级连接。

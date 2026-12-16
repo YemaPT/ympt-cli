@@ -1,6 +1,6 @@
 # 配置参考
 
-客户端使用唯一 `id`。将差异写入 `clients[].seed.filter` 或 `clients[].seed.policy`。列表整体覆盖，标量逐项覆盖。默认值见 [defaults.yaml](https://github.com/YemaPT/ympt-cli/blob/dev/src/defaults.yaml)。全局 `--home` 优先于 `YMPT_HOME`，默认 `~/.ympt`。用 `-c` 单独指定配置文件。配置支持 `${VAR}` 和 `${VAR:-fallback}`，解析后再对字符串插值。环境覆盖形如 `YMPT__YEMAPT__AUTH_KEY`、`YMPT__CLIENTS__0__PASSWORD` 和 `YMPT__CACHE__PATH`，优先级高于文件。命令行的 `--category`、`--up-limit`、`--no-cache` 优先级最高。
+客户端使用唯一 `id`。将差异写入 `clients[].seed.filter` 或 `clients[].seed.policy`。列表整体覆盖，标量逐项覆盖。默认值见 [defaults.yaml](https://github.com/YemaPT/ympt-cli/blob/main/src/defaults.yaml)。全局 `--home` 优先于 `YMPT_HOME`，默认 `~/.ympt`。用 `-c` 单独指定配置文件。配置支持 `${VAR}` 和 `${VAR:-fallback}`，解析后再对字符串插值。环境覆盖形如 `YMPT__YEMAPT__AUTH_KEY`、`YMPT__CLIENTS__0__PASSWORD` 和 `YMPT__CACHE__PATH`，优先级高于文件。命令行的 `--category`、`--up-limit`、`--no-cache` 优先级最高。
 
 ## 找到生效值
 
@@ -10,7 +10,7 @@ ympt config init --template --full -o full.yaml
 ympt config check --offline
 ```
 
-`full.yaml` 是参考文件。请避免覆盖已有文件。示例用到的变量名见[完整模板](https://github.com/YemaPT/ympt-cli/blob/dev/examples/full.yaml)。显示生效配置时不要把 `--reveal` 输出贴到公开场合。
+`full.yaml` 是参考文件。请避免覆盖已有文件。示例用到的变量名见[完整模板](https://github.com/YemaPT/ympt-cli/blob/main/examples/full.yaml)。显示生效配置时不要把 `--reveal` 输出贴到公开场合。
 
 ## 常用设置
 
@@ -29,6 +29,7 @@ ympt config check --offline
 | `seed.policy.enable_takeover` | false | 开启前核对账号归属 |
 | `seed.policy.layout_mismatch_policy` | auto_rename | 可选 skip 或 recheck_paused |
 | `seed.policy.add_paused` | false | 硬链接任务始终暂停 |
+| `daemon.notify_proxy` | 未配置 | 仅用于出站通知 |
 | `daemon.tasks.seed` | 1h 周期 | [自动巡检](../features/daemon.md) |
 | `cache` | SQLite | [缓存管理](../features/cache.md) |
 | `logging` | info，按日保留 14 份 | 使用 format 设置 pretty 或 json |

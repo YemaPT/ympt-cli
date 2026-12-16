@@ -13,7 +13,7 @@ hero:
       text: 第一次辅种
       link: /guide/getting-started
     - theme: alt
-      text: 安装预览版
+      text: 安装与升级
       link: /guide/installation
     - theme: alt
       text: Docker 部署

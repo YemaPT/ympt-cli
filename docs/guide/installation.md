@@ -1,6 +1,6 @@
 # 安装
 
-目前只有预览版。请从 [GitHub Releases](https://github.com/YemaPT/ympt-cli/releases) 选带有 Preview 标记的版本。**同一标签的安装脚本、校验和与压缩包必须配套使用。** 在首个正式版发布前，不带版本号的安装脚本可能返回 404。
+在 [GitHub Releases](https://github.com/YemaPT/ympt-cli/releases) 查找标为 Latest 的正式版。只有 Pre-release 时请按下方预览版示例安装。脚本和压缩包应使用同一版本。
 
 ## 选择压缩包
 
@@ -16,7 +16,7 @@ Linux 和 macOS 用 `uname -m` 查看架构。`x86_64` 选 x64，`aarch64` 和 `
 
 ## Linux 和 macOS
 
-下面固定一个已发布的预览版作为示例。请在空目录中下载，检查脚本后再运行。也可使用最新 Release 内提供的对应命令。
+正式版发布后可使用 [首页的一键安装命令](https://github.com/YemaPT/ympt-cli#一键安装)，或从对应 Release 复制带版本的命令。下方示例固定在已发布的预览版，便于下载后先检查脚本。
 
 ```sh
 tag=v0.1.0-dev.7.g7413c9f
@@ -55,7 +55,7 @@ Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 "https://raw.githubusercontent
 & "$HOME\.local\bin\ympt.exe" --version
 ```
 
-把 `$HOME\.local\bin` 加入用户 PATH 后即可直接运行 `ympt`。x64 可选 `-Toolchain gnu`。如执行策略不允许运行脚本，改用经校验的 ZIP 手动安装。
+示例中的旧版安装器需要手动将 `$HOME\.local\bin` 加入 PATH。新版 PowerShell 安装器自动设置当前进程和用户 PATH。`-NoModifyPath` 可禁用该行为。指定 `-InstallDir` 自定义目录时，需同时使用 `-AddToPath` 才会修改 PATH。x64 可选 `-Toolchain gnu`。如果程序被占用，先停止 `ympt daemon` 再安装。执行策略限制脚本时可校验 ZIP 后手动安装。
 
 ## Docker 和源码
 

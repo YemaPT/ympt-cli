@@ -26,4 +26,4 @@
 
 ## 仍然无法解决
 
-请记录 `ympt --version`、下载器版本、部署关系、退出码和两段式错误。先移除地址、用户名、文件名、令牌和凭据，再[提交故障](https://github.com/YemaPT/ympt-cli/issues/new/choose)。不要上传真实种子或 `--reveal` 输出。漏洞按[安全策略](https://github.com/YemaPT/ympt-cli/blob/dev/SECURITY.md)私下反馈。
+请记录 `ympt --version`、下载器版本、部署关系、退出码和两段式错误。先移除地址、用户名、文件名、令牌和凭据，再[提交故障](https://github.com/YemaPT/ympt-cli/issues/new/choose)。不要上传真实种子或 `--reveal` 输出。漏洞按[安全策略](https://github.com/YemaPT/ympt-cli/blob/main/SECURITY.md)私下反馈。

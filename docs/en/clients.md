@@ -9,7 +9,7 @@
 | Deluge 2 | Web UI connected to the right daemon | Mount the daemon state directory read-only |
 | rTorrent | Protected XML-RPC or private SCGI | Check loaded files or the session directory |
 
-Use one ID per instance. See the [client examples](../clients/index.md) for YAML and the [full template](https://github.com/YemaPT/ympt-cli/blob/dev/examples/full.yaml) for overrides. Protect configuration and environment files. Never share output from `--reveal`.
+Use one ID per instance. See the [client examples](../clients/index.md) for YAML and the [full template](https://github.com/YemaPT/ympt-cli/blob/main/examples/full.yaml) for overrides. Protect configuration and environment files. Never share output from `--reveal`.
 
 ## Container deployment
 

@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/YemaPT/ympt-cli/discussions
     about: 分享经验，讨论部署与使用方式。
   - name: 私下报告安全问题
-    url: https://github.com/YemaPT/ympt-cli/blob/dev/SECURITY.md
+    url: https://github.com/YemaPT/ympt-cli/blob/main/SECURITY.md
     about: 请勿在公开 Issue 中披露漏洞或凭据。

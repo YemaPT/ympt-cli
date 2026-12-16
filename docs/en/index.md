@@ -4,7 +4,7 @@ ympt finds completed torrents that match content on YemaPT. It compares piece ha
 
 ## Install a preview
 
-Open [Releases](https://github.com/YemaPT/ympt-cli/releases) and choose a preview. Until the first stable release, use the full tag in the installation commands on that page. Do not mix scripts from main with preview archives. Preview checksums come from GitHub over HTTPS. Stable builds support Minisign.
+Choose Latest on [Releases](https://github.com/YemaPT/ympt-cli/releases) for a stable build. If only previews are available, use the full tag in that release's instructions. Preview checksums come from GitHub over HTTPS. Stable releases include a Minisign signature.
 
 | OS | x64 | ARM64 |
 | --- | --- | --- |
@@ -40,4 +40,4 @@ ympt seed --mode cross-seed --limit 1
 
 Use `s` to confirm individually or `q` to leave. Verify the save path, completion and tracker in the client before enabling automation. Leave tasks paused when verification fails.
 
-For upgrades, run `ympt upgrade --channel dev --check` and review the notes before removing `--check`. Users on dev.3 need to reinstall once. Restart any running daemon after upgrading.
+Run `ympt upgrade --check` for stable releases or `ympt upgrade --channel dev --check` for previews. Review the notes before removing `--check`. Restart a running daemon after upgrading.

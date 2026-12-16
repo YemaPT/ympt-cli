@@ -40,3 +40,7 @@ ympt seed --mode cross-seed --limit 1
 这一步会申请目标种子下载凭证。终端出现确认时，输入 `s` 逐项确认、`q` 放弃。执行后到下载器查看目标任务的保存位置、完成度和 Tracker。校验未通过时保持暂停。确认路径正确后再考虑[自动巡检](../features/daemon.md)。
 
 旧配置可能允许接管。第一次运行请显式使用 `--mode cross-seed`，并查看[操作影响表](../concepts/safety.md)。
+
+## 向导连接失败
+
+通过站点验证后可重试连接或重新填写下载器，无需再次输入 Auth Key。需要稍后修复时可明确选择保存草稿。草稿包含凭据，保存在目标文件旁，文件名追加 `.draft`。它不会覆盖已有草稿或启用配置。手动修正后可用 `ympt -c config.yaml.draft config check` 验证，再移至正式配置路径。

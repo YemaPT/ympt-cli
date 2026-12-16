@@ -1,8 +1,8 @@
 # Docker 与 Compose
 
-## 不编译，直接运行预览镜像
+## 使用预构建镜像
 
-在空目录创建 `compose.yaml`。以下配置适用于 Linux 宿主机。保留示例的 `dev` 渠道，或者把它改为发布页给出的具体镜像标签。正式版发布前不要依赖 `latest`。
+在空目录创建 `compose.yaml`。下面演示预览渠道。正式版发布后将 `:dev` 换成 `:latest`，或使用 Release 页列出的确切版本以便回滚。
 
 ```yaml
 services:

@@ -42,3 +42,7 @@ torrent_source:
 WebDAV 的 `to` 以服务暴露的路径为准。显式 TLS 的 FTP 使用 `mode: ftps`，填写 host、port、username、password 和 root。私有证书使用 `ca_file` 指定 PEM 根证书。明文 FTP 只适合隔离测试。网络路径配置完后执行 `ympt config check`，至少用一项完种任务验证读取。
 
 仅能读取种子文件并不能创建[硬链接](../advanced.md#硬链接)，该功能要求 ympt 能直接访问实际数据。
+
+## Windows 连接 Linux
+
+远端 SSH、SFTP、FTP、FTPS 和 WebDAV 的目录用正斜杠，使用完整路径，避免 `~/`。未配置映射且下载器给出绝对路径时，`root` 下只拼接种子文件名。配置映射时按完整目录边界取最长前缀。`link_dir` 填下载器看到的路径，例如 `/downloads/links`。Windows CLI 通过 `data_path_mappings` 将 `/downloads` 映射至本机可见的 `Z:\downloads`，共享存储需支持硬链接。

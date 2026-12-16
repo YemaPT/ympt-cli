@@ -17,3 +17,12 @@ ympt cache links --json
 ```
 
 `ympt cache clear` 会清理过期记录并整理 SQLite 文件，可能暂时占用磁盘和锁。`--all` 清除三级缓存但保留历史。`cache links` 只列候选目录，请先确认文件是否还有其他引用。
+
+## 查询运行摘要
+
+```sh
+ympt cache history
+ympt cache history --failed --limit 10 --json
+```
+
+默认显示最近 20 条，`--limit` 可选 1 到 500。`--failed` 先筛选有任务失败的记录，再按写入顺序倒序取数。终端显示本地时间。JSON 的 `history` 数组中，`started_at` 是 Unix 毫秒，其他字段为 `run_id`、`trigger`、`scanned`、`added`、`taken_over` 和 `failed`。连接失败等未产生汇总的错误请查日志。

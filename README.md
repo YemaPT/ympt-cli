@@ -4,6 +4,7 @@
 
 **用已有文件在 YemaPT 辅种。** 连接一个或多个下载器，按分片匹配已完种的内容。先预演，再确认添加，跨站辅种会保留原任务。
 
+[![main Release](https://github.com/YemaPT/ympt-cli/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/YemaPT/ympt-cli/actions/workflows/release.yml?query=branch%3Amain)
 [![dev CI](https://github.com/YemaPT/ympt-cli/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/YemaPT/ympt-cli/actions/workflows/ci.yml?query=branch%3Adev)
 [![含预览版的最新发布](https://img.shields.io/github/v/release/YemaPT/ympt-cli?include_prereleases&label=release)](https://github.com/YemaPT/ympt-cli/releases)
 [![下载量](https://img.shields.io/github/downloads/YemaPT/ympt-cli/total)](https://github.com/YemaPT/ympt-cli/releases)
@@ -15,9 +16,27 @@
 
 ![使用合成数据运行 ympt seed --dry-run，三项任务中有一项可辅种，未写入下载器](docs/public/terminal.svg)
 
-## 一键安装最新正式版
+## 一键安装
 
-以下命令从 GitHub 下载最新正式版，校验压缩包 SHA-256 和程序版本后替换已有程序。首个正式版发布前，请从 [Releases](https://github.com/YemaPT/ympt-cli/releases) 选择预览版，使用该版本提供的命令。
+[Releases](https://github.com/YemaPT/ympt-cli/releases) 标有 **Latest** 时使用正式版。首发前请使用下方预览版。两种方式都会从 GitHub 下载并运行脚本，自动识别架构、核验压缩包 SHA-256 和程序版本，再替换安装目录内的旧程序。
+
+### 预览版
+
+**Linux / macOS**
+
+```sh
+ympt_tag=v0.1.0-dev.7.g7413c9f; ympt_sh=$(curl -fsSL --max-time 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$ympt_tag/install.sh") && YMPT_VERSION="$ympt_tag" sh -c "$ympt_sh" && export PATH="$HOME/.local/bin:$PATH"
+```
+
+**Windows PowerShell**
+
+```powershell
+& { $ErrorActionPreference = 'Stop'; $v = 'v0.1.0-dev.7.g7413c9f'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/$v/install.ps1"; & ([scriptblock]::Create($s)) -Version $v; $env:Path = "$HOME\.local\bin;$env:Path" }
+```
+
+预览版命令在当前终端生效。新终端找不到命令时，请将用户目录下的 `.local/bin` 加入 PATH。其他版本使用对应 Release 页的命令。
+
+### 正式版（首次发布后）
 
 **Linux / macOS (Bash / Zsh)**
 
@@ -28,7 +47,7 @@ ympt_sh=$(curl -fsSL --max-time 60 https://raw.githubusercontent.com/YemaPT/ympt
 **Windows PowerShell**
 
 ```powershell
-& { $ErrorActionPreference = 'Stop'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.ps1"; & ([scriptblock]::Create($s)); $env:Path = "$HOME\.local\bin;$env:Path" }
+& { $ErrorActionPreference = 'Stop'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.ps1"; & ([scriptblock]::Create($s)) }
 ```
 
 Linux 和 macOS 安装脚本会按需将 `~/.local/bin` 加入 [Shell 启动文件](https://yemapt.github.io/ympt-cli/guide/installation.html)。如有提示，复制提示中的命令在当前终端执行，或打开新终端。运行 `ympt --version` 验证安装。
@@ -44,7 +63,8 @@ Linux 和 macOS 安装脚本会按需将 `~/.local/bin` 加入 [Shell 启动文�
 手动安装请先核对同一 Release 的 `SHA256SUMS`，解压后将程序加入 PATH。PowerShell 安装脚本自动识别架构。Docker 用户可先拉取镜像，再按 [Compose 指南](https://yemapt.github.io/ympt-cli/deployment/docker.html)挂载配置。
 
 ```sh
-docker pull ghcr.io/yemapt/ympt-cli:latest
+docker pull ghcr.io/yemapt/ympt-cli:dev     # 预览版
+# docker pull ghcr.io/yemapt/ympt-cli:latest  # 正式版
 ```
 
 ## 第一次使用
