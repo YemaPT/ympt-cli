@@ -193,7 +193,8 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         "明确指定 --force 才可回退"
     );
     let origin = format!("https://github.com/{repo}/releases/download/{tag}");
-    let name = format!("ympt-{}{}", env!("TARGET"), std::env::consts::EXE_SUFFIX);
+    let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let name = format!("ympt-{}.{suffix}", env!("TARGET"));
     // Keep the checksum independent of the download mirror.
     let sums = match verified {
         Some(s) => s,
@@ -206,6 +207,36 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         log("warn", "升级完成，请重启 ympt daemon")
     }
     Ok(result)
+}
+
+#[cfg(unix)]
+fn executable(bytes: &[u8]) -> Result<Vec<u8>> {
+    // Bound the entire tar stream, including metadata and skipped members.
+    let tar = http::bounded(flate2::read::GzDecoder::new(bytes))?;
+    let mut archive = tar::Archive::new(tar.as_slice());
+    let mut binary = None;
+    for entry in archive.entries()? {
+        let entry = entry?;
+        if entry.path_bytes().as_ref() == b"ympt" {
+            ensure!(
+                binary.is_none() && entry.header().entry_type().is_file(),
+                "无效或重复的 ympt"
+            );
+            binary = Some(http::bounded(entry)?);
+        }
+    }
+    binary.context("压缩包缺少 ympt")
+}
+
+#[cfg(windows)]
+fn executable(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let entry = archive.by_name("ympt.exe")?;
+    ensure!(
+        entry.is_file() && entry.size() <= http::MAX,
+        "无效的 ympt.exe"
+    );
+    http::bounded(entry)
 }
 
 fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> Result<()> {
@@ -222,8 +253,10 @@ fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> R
         "SHA-256 校验失败，停止更新"
     );
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join(name);
-    fs::write(&path, bytes)?;
+    let path = dir
+        .path()
+        .join(format!("ympt{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, executable(bytes)?)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -239,10 +272,47 @@ fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> R
     Ok(())
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn read_windows_zip() -> Result<()> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["nested/ympt.exe", "ympt.exe"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(name.as_bytes())?;
+    }
+    assert_eq!(executable(&zip.finish()?.into_inner())?, b"ympt.exe");
+    assert!(executable(b"broken").is_err());
+    Ok(())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     const CANDIDATE: &[u8] = b"#!/bin/sh\nprintf 'ympt 1.0.0\\n'\n";
+
+    fn package(names: &[&str]) -> Result<Vec<u8>> {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        for name in names {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(CANDIDATE.len() as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, name, CANDIDATE)?;
+        }
+        Ok(tar.into_inner()?.finish()?)
+    }
+
+    #[test]
+    fn only_extract_root_executable() -> Result<()> {
+        assert!(executable(&package(&["sub/ympt"])?).is_err());
+        assert!(executable(&package(&["ympt", "ympt"])?).is_err());
+        assert!(executable(b"broken").is_err());
+        assert_eq!(executable(&package(&["README.md", "ympt"])?)?, CANDIDATE);
+        Ok(())
+    }
 
     #[test]
     fn replace_disposable_copy() -> Result<()> {
@@ -250,17 +320,18 @@ mod tests {
         if exe.file_name() == Some(std::ffi::OsStr::new("ympt-update-fixture"))
             && std::env::var_os("YMPT_TEST_COPY").as_deref() == Some(exe.as_os_str())
         {
-            let hash = hex::encode(Sha256::digest(CANDIDATE));
+            let archive = package(&["ympt"])?;
+            let hash = hex::encode(Sha256::digest(&archive));
             let sums = format!("{hash}  ympt-test");
             let version = version("v1.0.0")?;
             let before = fs::metadata(&exe)?.len();
-            assert!(install_verified("wrong", &sums, CANDIDATE, &version).is_err());
+            assert!(install_verified("wrong", &sums, &archive, &version).is_err());
             assert!(install_verified("ympt-test", &sums, b"invalid", &version).is_err());
             assert!(
-                install_verified("ympt-test", &sums, CANDIDATE, &Version::new(2, 0, 0)).is_err()
+                install_verified("ympt-test", &sums, &archive, &Version::new(2, 0, 0)).is_err()
             );
             assert_eq!(fs::metadata(exe)?.len(), before);
-            return install_verified("ympt-test", &sums, CANDIDATE, &version);
+            return install_verified("ympt-test", &sums, &archive, &version);
         }
         let tmp = tempfile::tempdir()?;
         let copy = tmp.path().join("ympt-update-fixture");

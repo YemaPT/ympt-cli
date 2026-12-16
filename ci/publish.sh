@@ -19,10 +19,11 @@ fi
 if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
   test "$(git rev-list -1 "$tag")" = "$GITHUB_SHA"
 fi
+python3 ci/package.py >dist/assets
+python3 ci/release_notes.py >>dist/assets
 cd dist
-files=(ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe)
-for f in "${files[@]}"; do test -s "$f"; done
-if [[ -f ympt-extras.tar.gz ]]; then files+=(ympt-extras.tar.gz); fi
+mapfile -t files <assets
+metadata=(--title "$(cat title)" --notes-file notes.md)
 extra=()
 if [[ "$latest" == true && -n "${YMPT_MINISIGN_PUBLIC_KEY:-}" ]]; then
   test "$GITHUB_REF_PROTECTED" = true
@@ -49,7 +50,7 @@ sha256sum -c SHA256SUMS
 if existing=$(gh release view "$tag" --json isDraft,targetCommitish); then
   jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha' <<<"$existing"
 else
-  gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes "${flags[@]}"
+  gh release create "$tag" --draft --target "$GITHUB_SHA" "${metadata[@]}" "${flags[@]}"
 fi
 gh release upload "$tag" --clobber SHA256SUMS "${extra[@]}" "${files[@]}"
 
@@ -67,4 +68,4 @@ docker buildx build --platform linux/amd64,linux/arm64 --push -t "$image:$VERSIO
 tags=()
 for alias in "${aliases[@]}"; do tags+=(-t "$image:$alias"); done
 docker buildx imagetools create "${tags[@]}" "$image:$VERSION"
-gh release edit "$tag" --draft=false --latest="$latest"
+gh release edit "$tag" --draft=false --latest="$latest" "${metadata[@]}"

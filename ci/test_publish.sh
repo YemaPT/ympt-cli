@@ -3,7 +3,9 @@
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-cp Dockerfile ci/publish.sh "$root/"
+cp Dockerfile ci/publish.sh README.md LICENSE CHANGELOG.md "$root/"
+mkdir "$root/ci"
+cp ci/{package,release_notes,version}.py "$root/ci/"
 cd "$root"
 mkdir bin dist
 export LOG="$root/log" PATH="$root/bin:$PATH"
@@ -20,8 +22,13 @@ if [[ "$2" == build && "${FAIL_IMAGE:-}" == yes ]]; then exit 1; fi
 STUB
 chmod +x bin/*
 git init -q
+git add README.md
+git -c user.name=test -c user.email=test@example.invalid commit -qm "first change"
+mkdir -p dist/extras/{completions,man/man1}
+for shell in bash zsh fish powershell; do echo "$shell" >"dist/extras/completions/ympt.$shell"; done
+echo manual >dist/extras/man/man1/ympt.1
 export GH_TOKEN=placeholder GITHUB_REPOSITORY=YemaPT/ympt-cli GITHUB_ACTOR=test
-export GITHUB_SHA=12345678 GITHUB_RUN_NUMBER=42 GITHUB_SERVER_URL=https://github.com
+export GITHUB_SHA="$(git rev-parse HEAD)" GITHUB_RUN_NUMBER=42 GITHUB_SERVER_URL=https://github.com
 export VERSION=0.1.4 GITHUB_REF_NAME=main CHANNEL=stable
 for f in ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe; do echo "$f" > "dist/$f"; done
 bash publish.sh
@@ -43,10 +50,44 @@ if command -v minisign >/dev/null; then
   if GITHUB_REF_PROTECTED=false bash publish.sh; then exit 1; fi
   unset YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
 fi
-export VERSION=0.1.5-dev.42.g1234567 CHANNEL=dev GITHUB_REF_NAME=dev
+grep -Fxq 'ympt v0.1.4' dist/title
+grep -q 'first change' dist/notes.md
+grep -q 'commits/v0.1.4' dist/notes.md
+grep -q '版本亮点' dist/notes.md
+python3 - <<'CHECK'
+import tarfile
+import zipfile
+from pathlib import Path
+
+for filename in Path("dist/assets").read_text().splitlines():
+    path = Path("dist") / filename
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as z:
+            assert z.read("ympt.exe") == path.with_suffix(".exe").read_bytes()
+            names = z.namelist()
+    else:
+        with tarfile.open(path) as tar:
+            assert tar.getmember("ympt").mode == 0o755
+            assert tar.extractfile("ympt").read() == Path(str(path)[:-7]).read_bytes()
+            names = tar.getnames()
+    assert {"LICENSE", "README.md", "completions/ympt.zsh", "man/man1/ympt.1"} <= set(names)
+CHECK
+git tag v0.1.0-dev.3.g9eba2a2
+git -c user.name=test -c user.email=test@example.invalid commit --allow-empty -qm "next change"
+export GITHUB_SHA="$(git rev-parse HEAD)"
+export VERSION=0.1.5-dev.42.g${GITHUB_SHA:0:7} CHANNEL=dev GITHUB_REF_NAME=dev
 : >log
 bash publish.sh
 grep -q -- '--prerelease' log
+grep -Fxq "ympt v$VERSION (Preview: dev)" dist/title
+grep -q "compare/v0.1.0-dev.3.g9eba2a2...v$VERSION" dist/notes.md
+grep -q "next change" dist/notes.md
+if grep -q 'first change' dist/notes.md; then exit 1; fi
+test "$(wc -l < dist/SHA256SUMS)" -eq 12
+git tag "v$VERSION"
+export GITHUB_RUN_NUMBER=43 VERSION="${VERSION/.42./.43.}"
+bash publish.sh
+test "$(wc -l < dist/SHA256SUMS)" -eq 6
 grep -q 'ympt-cli:dev' log
 if grep -q 'ympt-cli:latest' log; then exit 1; fi
 grep -q -- '--latest=false' log

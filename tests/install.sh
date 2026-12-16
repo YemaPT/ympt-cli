@@ -23,8 +23,13 @@ case "$(uname -s)" in
   Darwin) target=$arch-apple-darwin ;;
   *) exit 1 ;;
 esac
-export asset="ympt-$target"
-checksum="$(shasum -a 256 "$fixture" | awk '{print $1}')"
+export asset="ympt-$target.tar.gz"
+cp "$fixture" "$base/ympt"
+if [ "$(wc -c <"$base/ympt")" -gt 67108864 ]; then strip -g "$base/ympt"; fi
+fixture="$base/ympt"
+export archive="$base/$asset"
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$base" ympt
+checksum="$(shasum -a 256 "$archive" | awk '{print $1}')"
 export checksum
 cat > "$base/curl" <<'STUB'
 #!/bin/sh
@@ -35,7 +40,7 @@ url="https://github.com/$YMPT_REPO/releases/download/$YMPT_VERSION"
 case "$1" in
   "$YMPT_MIRROR$url/SHA256SUMS"*) cp "$signed/${1##*/}" "$3" ;;
   "$url/SHA256SUMS") printf '%s  %s\n' "$checksum" "$asset" >"$3" ;;
-  "$YMPT_MIRROR$url/$asset") cp "$fixture" "$3" ;;
+  "$YMPT_MIRROR$url/$asset") cp "$archive" "$3" ;;
   *) exit 1 ;;
 esac
 STUB

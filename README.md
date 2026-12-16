@@ -4,7 +4,9 @@ YemaPT 辅种命令行工具。扫描 qBittorrent、Transmission、Deluge 或 rT
 
 ## 快速开始
 
-Windows x64 可在可信的仓库副本中执行 `.\install.ps1`，默认安装到 `$HOME\.local\bin`。Linux 和 macOS 可使用 `sh install.sh`。首次安装建议从独立可信渠道确认公钥，设置 `YMPT_MINISIGN_PUBLIC_KEY` 并安装 minisign。安装脚本本身也需要从可信来源获取。
+安装脚本默认下载最新正式版。首个正式版发布前，请打开 [Releases](https://github.com/YemaPT/ympt-cli/releases)，按最新预览版说明指定完整标签安装，避免默认的 `latest` 地址返回 404。预览版从 GitHub HTTPS 获取校验和。旧版 `dev.3` 用户请先升级到同时提供裸程序和压缩包的过渡版，或按新版说明重新安装。
+
+Windows x64 默认使用 MSVC ZIP，也可传 `-Toolchain gnu` 选择 GNU ZIP。在可信的仓库副本中执行 `.\install.ps1`，默认安装到 `$HOME\.local\bin`。Linux 和 macOS 可使用 `sh install.sh`。首次安装建议从独立可信渠道确认公钥，设置 `YMPT_MINISIGN_PUBLIC_KEY` 并安装 minisign。安装脚本本身也需要从可信来源获取。
 
 
 本地编译需要 Rust 1.89 或更新版本、Cargo 和平台 C 工具链。SQLite 随二进制编译。日常运行不需要 Python、OpenSSL 或外部数据库。
@@ -146,7 +148,7 @@ docker compose up -d --no-build --pull never
 
 ## 安装与升级
 
-仓库名为 [YemaPT/ympt-cli](https://github.com/YemaPT/ympt-cli)，命令仍为 `ympt`。正式发布后可从 [Releases](https://github.com/YemaPT/ympt-cli/releases) 下载 Linux musl、macOS 或 Windows 二进制与 SHA256SUMS。也可以在 Linux 和 macOS 运行 `sh install.sh` 安装至 `~/.local/bin`。可用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。
+仓库名为 [YemaPT/ympt-cli](https://github.com/YemaPT/ympt-cli)，命令仍为 `ympt`。可从 [Releases](https://github.com/YemaPT/ympt-cli/releases) 下载 Linux musl、macOS 的 `.tar.gz` 或 Windows 的 `.zip`。先用 `SHA256SUMS` 校验压缩包，解压后使用 `ympt` 或 `ympt.exe`。每个包都含 README、许可证、四种 Shell 补全和 Man 手册。也可以在 Linux 和 macOS 运行 `sh install.sh` 安装至 `~/.local/bin`。可用 `YMPT_VERSION`、`YMPT_INSTALL_DIR`、`YMPT_MIRROR` 定制安装。
 
 ```sh
 ympt upgrade --check

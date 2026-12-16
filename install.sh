@@ -25,7 +25,7 @@ if [ "$tag" = latest ]; then base="$base/latest/download"; else base="$base/down
 if [ "$tag" != latest ]; then
     printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$'
 fi
-name=ympt-$target
+name=ympt-$target.tar.gz
 mkdir -p "$dest"
 work=$(mktemp -d "$dest/.ympt-install.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -60,10 +60,14 @@ fetch "$mirror$base/$name" "$work/$name"
     else
         shasum -a 256 -c verify
     fi
-    chmod 755 "$name"
-    version=$("./$name" --version)
+    # Only stream the selected member to a private path, never unpack archive paths.
+    (ulimit -f 131072 && tar -xOzf "$name" ympt) >ympt
+    test "$(wc -c <ympt)" -le 67108864
+    chmod 755 ympt
+    version=$(./ympt --version)
+    printf '%s\n' "$version" | grep -Eq '^ympt [0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$'
     if [ "$tag" != latest ]; then test "$version" = "ympt ${tag#v}"; fi
     printf '%s\n' "$version"
 )
-mv -f "$work/$name" "$dest/ympt"
+mv -f "$work/ympt" "$dest/ympt"
 printf '已安装 %s/ympt\n' "$dest"

@@ -15,7 +15,7 @@ if ($Mirror) {
 }
 $repo = 'https://github.com/YemaPT/ympt-cli/releases'
 $base = if ($Version -eq 'latest') { "$repo/latest/download" } else { "$repo/download/$Version" }
-$name = "ympt-x86_64-pc-windows-$Toolchain.exe"
+$name = "ympt-x86_64-pc-windows-$Toolchain.zip"
 $null = New-Item -ItemType Directory -Force -Path $InstallDir
 $work = Join-Path $InstallDir ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory -Path $work
@@ -41,9 +41,17 @@ try {
     $entries = @(Get-Content -LiteralPath $sums | Where-Object { $_ -match $pattern })
     if ($entries.Count -ne 1) { throw 'Missing or duplicate checksum' }
     $expected = $entries[0].Substring(0,64)
-    $exe = Join-Path $work $name
-    Get-YmptAsset "$Mirror$base/$name" $exe
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash -ne $expected) { throw 'Invalid SHA-256' }
+    $archive = Join-Path $work $name
+    Get-YmptAsset "$Mirror$base/$name" $archive
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $expected) { throw 'Invalid SHA-256' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $exe = Join-Path $work 'ympt.exe'
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $files = @($zip.Entries | Where-Object { $_.FullName -ceq 'ympt.exe' })
+        if ($files.Count -ne 1 -or $files[0].Length -gt 64MB) { throw 'Invalid ympt.exe entry' }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($files[0], $exe)
+    } finally { $zip.Dispose() }
     $actual = & $exe --version
     if ($LASTEXITCODE -ne 0 -or $actual -notmatch '^ympt \d+\.\d+\.\d+(-[a-z0-9.-]+)?$') { throw 'Invalid executable' }
     if ($Version -ne 'latest' -and $actual -ne "ympt $($Version.Substring(1))") { throw 'Wrong executable version' }

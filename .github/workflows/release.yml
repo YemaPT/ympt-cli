@@ -1,4 +1,5 @@
 name: Release
+run-name: Release (${{ github.ref_name }} · ${{ inputs.bump || 'auto' }})
 on:
   push:
     branches: [main]
@@ -122,7 +123,7 @@ jobs:
               "$binary" completions "$shell" > "extras/completions/ympt.$shell"
             done
             "$binary" man > extras/man/man1/ympt.1
-            tar -czf artifacts/ympt-extras.tar.gz -C extras .
+            mv extras artifacts/
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             sh tests/container.sh "$binary"

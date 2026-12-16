@@ -74,7 +74,8 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 - CI 运行 Rust、CLI、安装器、远程协议、交互、性能、版本规划、模拟发布和容器测试。普通测试使用合成数据，无需私人种子。
 - 仅 main 真实验收任务使用 GitHub Hosted Runner 和 live-test。先检查身份与全部元数据，再下载。总内容上限 64 MiB，每份最多等待 300 秒。Transmission 下载一次，临时目录内复用数据。ID 依次分配给 qBittorrent、Transmission、Deluge、rTorrent，不足四个会循环使用。保留私有标记，模拟源指向回环地址，真实目标暂停添加。可能产生站点下载记录。临时文件不会上传或缓存。
 - 发布运行串行排队。构建只在临时工作区内同步 Cargo.toml 与 Cargo.lock 的版本，仓库中的基准版本不随发版提交。要从标签源码复现该版本，先执行 `python3 ci/version.py 0.1.4`（替换为对应版本，去掉 v），再执行 `cargo build --locked --release`。
-- 确认六个二进制文件的版本、帮助及离线配置可用。Linux 另测安装与镜像。生成 SHA256SUMS 和发布说明。推送 amd64、arm64 镜像后发布 GitHub Release，自动产生标签。
+- 确认六个二进制文件的版本、帮助及离线配置可用。Linux 另测安装与镜像。`ci/package.py` 将程序、说明、许可证、补全和手册打成四个 tar.gz 和两个 ZIP，生成 SHA256SUMS。仅 dev.3 的直接后继预览版同时发布旧文件名，便于迁移。
+- `ci/release_notes.py` 优先取 `CHANGELOG.md` 的对应版本章节，缺失时使用“尚未发布”。预览版从最近可达的同渠道标签开始比较，找不到则回退到正式标签。正式版只与正式标签比较。页面列出最近 30 个非合并提交和完整变更链接。推送 amd64、arm64 镜像后发布 GitHub Release，自动产生标签。
 - 稳定镜像包含完整版本、主次版本、主版本和 latest。预览镜像只更新对应完整版本和分支渠道。Docker 用户需要重新拉取镜像。
 - 如构建或上传失败，在原运行里选择 Re-run failed jobs。只允许续传同一提交的草稿，不覆盖已发布资产。若上次失败遗留同版本的其他提交草稿，先核对并处理该草稿。GHCR 和 GitHub Release 分两步更新，最终发布失败时需检查镜像标签。
 
@@ -86,6 +87,6 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 1. 从可信环境离线生成独立 Minisign 密钥对。CLI 验证器使用 Ed25519。Minisign 2.x 用 `minisign -G -E -W`，旧版用 `minisign -G -W`，两者都生成无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
 2. 仓库变量 `YMPT_MINISIGN_PUBLIC_KEY` 放公钥文件第二行。Environment `release-signing` 仅允许受保护的 main 分支，Secret `YMPT_MINISIGN_PRIVATE_KEY` 放完整多行私钥。`ci/github_security.py` 会检查或初始化此环境及 live-test 的分支限制。preview 环境不存放任何密钥。建议对签名环境额外要求人工审核。
-3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本、平台文件及 `ympt-extras.tar.gz` 的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。显式指定预览标签或跟踪 dev 时，安装脚本和 CLI 均直接从 GitHub HTTPS 获取 SHA256SUMS，校验后再安装。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
+3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本和六个平台压缩包的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。显式指定预览标签或跟踪 dev 时，安装脚本和 CLI 均直接从 GitHub HTTPS 获取 SHA256SUMS，校验后再安装。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
 4. 公钥需通过独立可信渠道分发。安装脚本支持环境变量 `YMPT_MINISIGN_PUBLIC_KEY`，签名模式依赖本机 minisign。CLI 有内置验证器，未内置公钥时可配置 `upgrade.public_key`。正式版签名验证失败不会退回无签名下载。`upgrade.proxy` 单独控制升级流量。镜像应支持 GitHub 的 latest/download 和 download/vX.Y.Z 路径。降级需显式 `--force`，切换预览渠道除外。
 5. 换钥前用旧钥签发过渡版本并在该版本编入新公钥。当前自动发布任务要求同一把公钥验签，需要为过渡版本单独审核构建和签名流程。密钥泄露时立即停发、撤销并通过独立渠道公布新公钥，提示用户手工重装。镜像仍可隐藏最新版本，首次安装请独立核对版本。
