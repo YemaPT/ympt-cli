@@ -90,6 +90,7 @@ jobs:
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.plan.outputs.version }}
+      YMPT_MINISIGN_PUBLIC_KEY: ${{ vars.YMPT_MINISIGN_PUBLIC_KEY }}
       TARGET: ${{ matrix.target }}
       EXT: ${{ matrix.ext }}
     steps:
@@ -115,6 +116,14 @@ jobs:
           test "$("$binary" --version)" = "ympt $VERSION"
           "$binary" --help
           "$binary" -c examples/config.yaml config check --offline --json
+          if [[ "$TARGET" == x86_64-unknown-linux-musl ]]; then
+            mkdir -p extras/completions extras/man/man1
+            for shell in bash zsh fish powershell; do
+              "$binary" completions "$shell" > "extras/completions/ympt.$shell"
+            done
+            "$binary" man > extras/man/man1/ympt.1
+            tar -czf artifacts/ympt-extras.tar.gz -C extras .
+          fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             sh tests/container.sh "$binary"
             YMPT_BIN="$binary" sh tests/install.sh
@@ -126,6 +135,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
   publish:
+    environment: ${{ github.ref == 'refs/heads/main' && 'release-signing' || 'preview' }}
     needs: [plan, build]
     if: "!cancelled() && needs.build.result == 'success'"
     runs-on: ubuntu-24.04
@@ -142,7 +152,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - if: github.ref == 'refs/heads/main' && vars.YMPT_MINISIGN_PUBLIC_KEY != ''
+        run: sudo apt-get update && sudo apt-get install -y minisign
       - env:
+          YMPT_MINISIGN_PUBLIC_KEY: ${{ vars.YMPT_MINISIGN_PUBLIC_KEY }}
+          YMPT_MINISIGN_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && github.ref_protected && secrets.YMPT_MINISIGN_PRIVATE_KEY || '' }}
           VERSION: ${{ needs.plan.outputs.version }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
           GH_TOKEN: ${{ github.token }}

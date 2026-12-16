@@ -128,12 +128,6 @@ impl Bt<'_> {
             if self.version >= 17 {
                 args["labels"] = json!(labels)
             }
-            if a.replace {
-                self.tr(
-                    "torrent-remove",
-                    json!({"ids":[a.task.hash],"delete-local-data":false}),
-                )?;
-            }
             let r = self.tr("torrent-add", args)?;
             ensure!(
                 strval(&r["torrent-added"], "hashString").eq_ignore_ascii_case(h),
@@ -150,7 +144,7 @@ impl Bt<'_> {
         }
         Ok(())
     }
-    fn deluge(&self, method: &str, params: Value) -> Result<Value> {
+    pub(super) fn deluge(&self, method: &str, params: Value) -> Result<Value> {
         let r = send(
             self.http
                 .post(self.endpoint("/json"))
@@ -277,12 +271,6 @@ impl Bt<'_> {
             opts["download_location"] = json!(a.task.dir);
             opts["add_paused"] = json!(a.paused);
             opts["seed_mode"] = json!(a.skip);
-            if a.replace {
-                ensure!(
-                    self.deluge("core.remove_torrent", json!([a.task.hash, false]))? == true,
-                    "Deluge 移除失败"
-                )
-            }
             let result = self.deluge(
                 "core.add_torrent_file",
                 json!(["ympt.torrent", STANDARD.encode(&a.torrent.bytes), opts]),

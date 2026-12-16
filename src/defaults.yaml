@@ -1,5 +1,6 @@
 yemapt:
   host: https://www.yemapt.org
+  tracker_domains: []
   auth_key: ""
   batch_size: 100
   rate_limit_rps: 5
@@ -35,8 +36,8 @@ seed:
     min_seeding_time: "0"
   policy:
     enable_cross_seed: true
-    enable_takeover: true
-    takeover_mode: replace
+    enable_takeover: false
+    takeover_mode: update_tracker
     ignore_foreign_users: []
     only_takeover_users: []
     category: yemapt
@@ -62,6 +63,8 @@ seed:
     max_add_per_run: 0
     add_interval: 200ms
 daemon:
+  notify_on: changes
+  notify_format: json
   pid_file: ~/.ympt/ympt.pid
   tasks:
     seed: {enabled: true, interval: 1h, jitter: 45s, run_on_start: true}

@@ -22,7 +22,28 @@ fi
 cd dist
 files=(ympt-{x86_64,aarch64}-unknown-linux-musl ympt-{x86_64,aarch64}-apple-darwin ympt-x86_64-pc-windows-{gnu,msvc}.exe)
 for f in "${files[@]}"; do test -s "$f"; done
-sha256sum "${files[@]}" > SHA256SUMS
+if [[ -f ympt-extras.tar.gz ]]; then files+=(ympt-extras.tar.gz); fi
+extra=()
+if [[ "$latest" == true && -n "${YMPT_MINISIGN_PUBLIC_KEY:-}" ]]; then
+  test "$GITHUB_REF_PROTECTED" = true
+  test -n "${YMPT_MINISIGN_PRIVATE_KEY:-}"
+  printf '# ympt %s\n' "$tag" >SHA256SUMS
+  sha256sum "${files[@]}" >>SHA256SUMS
+  (
+    umask 077
+    key=$(mktemp)
+    trap 'rm -f "$key"' EXIT
+    printf '%s\n' "$YMPT_MINISIGN_PRIVATE_KEY" >"$key"
+    unset YMPT_MINISIGN_PRIVATE_KEY
+    minisign -S -s "$key" -m SHA256SUMS -t "ympt $tag" </dev/null
+    minisign -Vm SHA256SUMS -P "$YMPT_MINISIGN_PUBLIC_KEY"
+  )
+  extra=(SHA256SUMS.minisig)
+else
+  test -z "${YMPT_MINISIGN_PRIVATE_KEY:-}"
+  sha256sum "${files[@]}" > SHA256SUMS
+fi
+unset YMPT_MINISIGN_PRIVATE_KEY
 sha256sum -c SHA256SUMS
 # Keep a draft tied to this exact commit for retries. Never replace a published asset.
 if existing=$(gh release view "$tag" --json isDraft,targetCommitish); then
@@ -30,12 +51,14 @@ if existing=$(gh release view "$tag" --json isDraft,targetCommitish); then
 else
   gh release create "$tag" --draft --target "$GITHUB_SHA" --generate-notes "${flags[@]}"
 fi
-gh release upload "$tag" --clobber SHA256SUMS "${files[@]}"
+gh release upload "$tag" --clobber SHA256SUMS "${extra[@]}" "${files[@]}"
 
 mkdir -p image
 install -m755 ympt-x86_64-unknown-linux-musl image/amd64
 install -m755 ympt-aarch64-unknown-linux-musl image/arm64
-sed -n '/^FROM scratch/,$p' ../Dockerfile | sed 's|COPY --from=build /ympt|ARG TARGETARCH\nCOPY ${TARGETARCH}|' > image/Dockerfile
+# Docker expands TARGETARCH in the generated Dockerfile.
+# shellcheck disable=SC2016
+sed -n '/^FROM alpine:.* AS runtime/,$p' ../Dockerfile | sed 's|COPY --from=build /ympt|ARG TARGETARCH\nCOPY ${TARGETARCH}|' > image/Dockerfile
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 docker buildx create --driver docker-container --use
 docker buildx build --platform linux/amd64,linux/arm64 --push -t "$image:$VERSION" \

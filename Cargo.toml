@@ -3,6 +3,10 @@ name = "ympt"
 version = "0.1.0"
 license = "GPL-3.0-only"
 edition = "2024"
+rust-version = "1.89"
+readme = "README.md"
+keywords = ["bittorrent", "cli", "cross-seed"]
+categories = ["command-line-utilities"]
 description = "YemaPT 辅种与定时巡检"
 repository = "https://github.com/YemaPT/ympt-cli"
 
@@ -11,8 +15,12 @@ anyhow = "1"
 base64 = "0.22"
 chrono = { version="0.4", default-features=false, features=["clock"] }
 clap = { version="4", features=["derive","env"] }
+clap_complete = "4"
+clap_mangen = "0.2"
 dialoguer = {version="0.12",default-features=false,features=["password"]}
 hex = "0.4"
+httparse = "1"
+minisign-verify = "0.2"
 reqwest = {version="0.12",default-features=false,features=["blocking","cookies","json","multipart","rustls-tls","socks"]}
 roxmltree = "0.21"
 rusqlite = { version="0.41.1", features=["bundled","fallible_uint"] }
@@ -21,14 +29,16 @@ russh-sftp = "2"
 self-replace = "1"
 semver = "1"
 serde = { version="1",features=["derive"] }
+serde-saphyr = "3"
 serde_json = "1"
 serde_path_to_error = "0.1"
-serde-saphyr = "3"
 sha1 = "0.11"
 sha2 = "0.11"
+subtle = "2"
 suppaftp = {version="10.0.2",features=["rustls-ring"]}
 tempfile = "3"
 tokio = {version="1",features=["rt","time","io-util","net"]}
+unicode-width = "0.2"
 webpki-roots = "1"
 
 [target.'cfg(windows)'.dependencies]

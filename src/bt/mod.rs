@@ -16,6 +16,7 @@ use std::sync::Mutex;
 
 pub struct Bt<'a> {
     pub c: &'a Client,
+    pub domains: &'a [String],
     http: Http,
     pool: Pool,
     session: Mutex<String>,
@@ -58,10 +59,9 @@ pub struct Plan<'a> {
     pub mismatch: bool,
     pub dl: u64,
     pub update: bool,
-    pub replace: bool,
 }
 impl<'a> Bt<'a> {
-    pub fn connect(c: &'a Client) -> Result<Self> {
+    pub fn connect(c: &'a Client, domains: &'a [String]) -> Result<Self> {
         let mut h = reqwest::header::HeaderMap::new();
         for (k, v) in &c.headers {
             h.insert(
@@ -76,6 +76,7 @@ impl<'a> Bt<'a> {
             .build()?;
         let mut bt = Self {
             c,
+            domains,
             http,
             pool: Pool::new(c)?,
             session: Mutex::new(String::new()),
@@ -109,7 +110,10 @@ impl<'a> Bt<'a> {
         };
         tasks.retain(|t| ids.is_empty() || ids.contains(&t.hash));
         for t in &mut tasks {
-            ensure!(valid_hash(&t.hash), "下载器返回无效 info_hash");
+            ensure!(
+                valid_hash(&t.hash) || v2_hash(&t.hash),
+                "下载器返回无效 info_hash"
+            );
             t.complete &= !t.dir.is_empty()
                 && !t.state.to_ascii_lowercase().starts_with("checking")
                 && !matches!(
@@ -139,7 +143,7 @@ impl<'a> Bt<'a> {
             match self.qb_pieces(&t.hash) {
                 Ok(p) => return Ok(p),
                 Err(e) => {
-                    if s.root.is_empty() && s.path_mappings.is_empty() {
+                    if e.is::<UnsupportedV2>() || s.root.is_empty() && s.path_mappings.is_empty() {
                         return Err(e);
                     }
                 }
@@ -197,8 +201,8 @@ impl<'a> Bt<'a> {
             let identity = |x: &Task| {
                 x.trackers
                     .iter()
-                    .filter(|u| is_site(u))
-                    .map(|u| owner(u))
+                    .filter(|u| is_site(u, self.domains))
+                    .map(|u| owner(u, self.domains))
                     .collect::<Vec<_>>()
             };
             ensure!(
@@ -207,7 +211,7 @@ impl<'a> Bt<'a> {
             );
         } else {
             ensure!(
-                torrent.hash != t.hash && !t.trackers.iter().any(|u| is_site(u)),
+                torrent.hash != t.hash && !t.trackers.iter().any(|u| is_site(u, self.domains)),
                 "源任务与目标冲突，保留原任务"
             )
         }
@@ -217,30 +221,79 @@ impl<'a> Bt<'a> {
         } else {
             Layout::Original
         };
-        let mismatch = t.files != crate::domain::layout(&torrent.files, torrent.multi, layout);
+        let target = crate::domain::layout(&torrent.files, torrent.multi, layout);
+        let mut mismatch = t.files != target;
+        let linked = mismatch && !takeover && p.link_dir.is_some();
+        if linked && let Some(dir) = &p.link_dir {
+            t.dir = crate::links::create(self.c, &t, torrent, &target, dir)?;
+            t.files = target;
+            mismatch = false;
+        }
         if mismatch && p.layout_mismatch_policy == Mismatch::Skip {
             return Ok("mismatch");
         }
-        let update =
-            takeover && p.takeover_mode == Takeover::UpdateTracker && torrent.hash == t.hash;
+        let update = takeover && torrent.hash == t.hash;
+        let replace = takeover && !update;
+        if replace && (p.takeover_mode != Takeover::Replace || mismatch) {
+            return Ok("protected");
+        }
         let (category, tags) = t.labels(p, takeover);
         let plan = Plan {
             task: &t,
             torrent,
             category,
             tags,
-            paused: p.add_paused || mismatch,
-            skip: !mismatch && p.skip_checking != Skip::Never,
+            paused: p.add_paused || mismatch || linked || replace,
+            skip: !linked && !mismatch && p.skip_checking != Skip::Never,
             mismatch,
             dl: if mismatch { 1024 } else { p.download_limit.0 },
             update,
-            replace: takeover && !update,
         };
         match self.c.kind {
             Kind::Qbittorrent => self.qb_apply(&plan)?,
             Kind::Transmission => self.tr_apply(&plan)?,
             Kind::Deluge => self.deluge_apply(&plan)?,
             Kind::Rtorrent => self.rt_apply(&plan)?,
+        }
+        if replace {
+            // A timed-out add may still commit. Never remove by a stale task snapshot.
+            let fresh = self.list(&ids)?;
+            let source = fresh
+                .iter()
+                .find(|x| x.hash == old.hash)
+                .context("原任务已变化")?;
+            let target = fresh
+                .iter()
+                .find(|x| x.hash == torrent.hash)
+                .context("添加未确认，保留原任务")?;
+            ensure!(
+                source.complete
+                    && source.dir == t.dir
+                    && self.trackers(source)? == t.trackers
+                    && target.complete
+                    && target.dir == t.dir
+                    && self.layout(target)? == t.files
+                    && self.trackers(target)? == [torrent.announce.clone()],
+                "未能确认新任务完种、路径或归属，保留原任务"
+            );
+            match self.c.kind {
+                Kind::Qbittorrent => {
+                    self.qb_post("delete", &[("hashes", &t.hash), ("deleteFiles", "false")])?
+                }
+                Kind::Transmission => {
+                    self.tr(
+                        "torrent-remove",
+                        json!({"ids":[t.hash],"delete-local-data":false}),
+                    )?;
+                }
+                Kind::Deluge => ensure!(
+                    self.deluge("core.remove_torrent", json!([t.hash, false]))? == true,
+                    "Deluge 移除失败"
+                ),
+                Kind::Rtorrent => {
+                    self.xml("d.erase", &[json!(t.hash.to_uppercase())])?;
+                }
+            }
         }
         Ok(if takeover { "taken_over" } else { "added" })
     }

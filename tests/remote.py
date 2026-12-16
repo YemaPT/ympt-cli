@@ -1,6 +1,10 @@
 """Optional loopback tests. Needs pyftpdlib, pyOpenSSL and asyncssh."""
 
 import asyncio
+import json
+import subprocess
+import time
+import os
 import datetime
 import http.server
 import ipaddress
@@ -87,13 +91,39 @@ class TestRemote(unittest.TestCase):
         )
         self.write()
 
-    def ftp(self, tls):
+    def stale_daemon(self):
+        self.cfg["cache"] = {"enabled": False}
+        self.cfg["seed"]["policy"].update(
+            enable_takeover=False, enable_cross_seed=False
+        )
+        self.cfg["daemon"] = {"tasks": {"seed": {"interval": "2s", "jitter": 0}}}
+        self.write()
+        with subprocess.Popen(
+            [it.BIN, "daemon", "--json"],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                time.sleep(5.5)
+            finally:
+                process.terminate()
+                out, err = process.communicate(timeout=10)
+        reports = [json.loads(line)["summary"] for line in out.splitlines()]
+        self.assertGreaterEqual(len(reports), 2, err)
+        self.assertTrue(
+            all(row["failed"] == 0 and row["scanned"] == 2 for row in reports),
+            (reports, err),
+        )
+
+    def ftp(self, tls, stale=False):
         auth = DummyAuthorizer()
         auth.add_user("demo", "demo", str(self.home), perm="elr")
         logins = []
 
         class Handler(TLS_FTPHandler if tls else FTPHandler):
             authorizer = auth
+            timeout = 1 if stale else 30
 
             def on_login(self, user):
                 logins.append(user)
@@ -122,6 +152,10 @@ class TestRemote(unittest.TestCase):
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         try:
+            if stale:
+                self.stale_daemon()
+                self.assertGreaterEqual(len(logins), 3)
+                return
             for _ in range(2):
                 self.assertEqual(self.cli("seed", "-n")["summary"]["scanned"], 2)
             self.assertEqual(logins, ["demo"])
@@ -139,12 +173,30 @@ class TestRemote(unittest.TestCase):
     def test_ftps(self):
         self.ftp(True)
 
-    async def ssh(self, mode):
+    @unittest.skipUnless(os.name == "posix", "daemon termination")
+    def test_idle_disconnects(self):
+        for mode in ("ftp", "ftps", "ssh", "sftp"):
+            with self.subTest(mode=mode):
+                fixture = TestRemote()
+                fixture.setUp()
+                try:
+                    if mode.startswith("ftp"):
+                        fixture.ftp(mode == "ftps", True)
+                    else:
+                        asyncio.run(fixture.ssh(mode, True))
+                finally:
+                    fixture.doCleanups()
+
+    async def ssh(self, mode, stale=False):
         logins = []
         user = asyncssh.generate_private_key("ssh-ed25519")
         key = asyncssh.generate_private_key("ssh-ed25519")
 
         class Server(asyncssh.SSHServer):
+            def connection_made(self, conn):
+                if stale:
+                    asyncio.get_running_loop().call_later(1.2, conn.close)
+
             def begin_auth(self, username):
                 logins.append(username)
                 return True
@@ -193,6 +245,10 @@ class TestRemote(unittest.TestCase):
                     else {"private_key_path": str(self.home / "identity")}
                 ),
             )
+            if stale:
+                await asyncio.to_thread(self.stale_daemon)
+                self.assertGreaterEqual(len(logins), 3)
+                return
             for _ in range(2):
                 await asyncio.to_thread(self.cli, "seed", "-n")
             self.assertEqual(logins, ["demo"])

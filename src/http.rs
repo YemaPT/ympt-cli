@@ -152,12 +152,14 @@ fn summary(b: &[u8]) -> String {
 pub fn request(b: RequestBuilder) -> Result<Response> {
     let (http, req) = b.build_split();
     let req = req.map_err(|e| e.without_url())?;
-    let mut url = req.url().clone();
-    url.set_query(None);
-    let path = if url.path().contains("/api/") || url.path().contains("/openApi/") {
-        url.path()
-    } else {
-        "/…"
+    let url = req.url();
+    let path = match url.path() {
+        "/openApi/user/fetchBasicInfo.json"
+        | "/openApi/torrent/fetchTorrentIdWithPiecesHash.json"
+        | "/openApi/torrent/generateDownloadKey.json"
+        | "/api/torrent/download1"
+        | "/api/v2/auth/login" => url.path(),
+        _ => "/…",
     };
     let what = format!(
         "{} {}{} | Request Headers {} | Body {}",
@@ -263,6 +265,12 @@ impl<'a> Api<'a> {
                 _ => "站点拒绝请求，检查种子状态与 API 权限",
             };
             let err = anyhow::anyhow!("{reason}\n{}", r.detail);
+            if matches!(v["errorCode"].as_i64(), Some(400 | 401 | 403)) {
+                return Err(err.context(crate::config::ConfigError::field(
+                    "yemapt.auth_key",
+                    "站点鉴权失败",
+                )));
+            }
             let message = v["errorMessage"]
                 .as_str()
                 .unwrap_or_default()
@@ -322,7 +330,7 @@ impl<'a> Api<'a> {
             url.query_pairs_mut().append_pair("token", key);
         }
         let r = self.call(self.client.get(url))?;
-        let t = Torrent::downloaded(r.body, uid, id)
+        let t = Torrent::downloaded(r.body, uid, id, &self.site.tracker_domains)
             .with_context(|| format!("目标种子验证失败\n{}", r.detail))?;
         ensure!(t.pieces == expected, "下载种子的 pieces_hash 不一致");
         Ok(t)

@@ -8,7 +8,11 @@ RUN target=$(rustc -vV | sed -n "s/^host: //p") && \
     RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release --target "$target" && \
     cp "target/$target/release/ympt" /ympt
 
+FROM alpine:3.22 AS runtime
+RUN apk add --no-cache tzdata && mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 FROM scratch
+COPY --from=runtime /usr/share/zoneinfo /usr/share/zoneinfo
+COPY --from=runtime /rootfs/ /
 COPY --from=build /ympt /usr/local/bin/ympt
 ENV HOME=/root YMPT_HOME=/root/.ympt PATH=/usr/local/bin
 VOLUME ["/root/.ympt"]

@@ -8,6 +8,8 @@
 # ==============================================================================
 
 yemapt:
+  # 额外 Tracker 主机名，逐个精确匹配。内置 yemapt.org 和其子域始终有效。
+  tracker_domains: []
   # 站点基础地址
   host: "https://www.yemapt.org"
   # 个人中心 -> 安全设置 -> API Auth Key (保留 yema_ 前缀)
@@ -116,12 +118,14 @@ seed:
     # 是否开启【跨站新增辅种】（外站有、本站也有且未在本站做种 -> 新增本站做种）
     enable_cross_seed: true
     # 是否开启【异号接管做种】（本地已有本站种，但 Tracker uid 不是当前账号 -> 转为当前账号做种）
-    enable_takeover: true
+    enable_takeover: false
 
     # 异号接管执行模式:
-    # - "replace": (默认推荐) 先安全移除异号旧任务(保留本地数据文件)，再按完整策略添加本号新种
-    # - "update_tracker": 若新旧 info_hash 一致，原地替换 Tracker URL 并补齐标签/限速(保留原统计)；不一致回退 replace
-    takeover_mode: "replace"
+    # 同哈希始终原地更新，update_tracker 遇到不同哈希会跳过。
+    # replace 允许不同哈希，先暂停添加，确认目标完种且归属、目录和文件一致后才移除旧任务。
+    takeover_mode: update_tracker
+    # 可选。仅跨站布局不一致时使用。目录需预先创建，使用下载器路径。
+    # link_dir: /downloads/ympt-links
     # [可选] 异号保护白名单：列表中的 YemaPT 用户 ID 不会被接管（适合家庭共用 NAS 保护家人保种账号）
     ignore_foreign_users: []
     # [可选] 仅接管列表中的指定旧账号 ID（留空表示接管除白名单外的所有异号）
@@ -191,6 +195,14 @@ seed:
 # `ympt daemon` 顶层统一守护进程配置
 # ==============================================================================
 daemon:
+  # 出站摘要。设为 always 可恢复每轮通知。
+  # webhook: "${YMPT_NOTIFY_URL}"
+  notify_on: changes  # always / changes / failure / success
+  notify_format: json  # json / telegram / bark / wechat / feishu / dingtalk / discord
+  # chat_id: "${YMPT_CHAT_ID}"  # Telegram 必填
+  # 入站完成回调。令牌为独立的 24 至 256 字节随机字符串。
+  # listen: "127.0.0.1:9321"
+  # token: "${YMPT_HOOK_TOKEN}"
   # 单实例运行互斥锁文件
   pid_file: "~/.ympt/ympt.pid"
   # 由守护进程统一调度的周期性任务列表（当前调度 seed，未来可扩展其他子任务）
@@ -288,6 +300,8 @@ clients:
 # 自升级配置（`ympt upgrade`）
 # ==============================================================================
 upgrade:
+  # proxy: "${YMPT_UPGRADE_PROXY}"
+  # public_key: "${YMPT_RELEASE_PUBLIC_KEY}"  # 无内置公钥的旧渠道可填 Minisign 公钥第二行
   # 可选 GitHub 下载加速镜像前缀（国内 NAS 直连 GitHub Release 较慢时可配置，留空为直连）
   # mirror: "https://ghfast.top/"
   # channel: stable  # 也可填写 dev、feature-rss 等预览渠道

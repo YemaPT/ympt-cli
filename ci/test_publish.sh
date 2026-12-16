@@ -29,6 +29,18 @@ grep -q 'release create v0.1.4 --draft' log
 grep -q 'ympt-cli:latest' log
 grep -q 'release edit v0.1.4 --draft=false --latest=true' log
 test "$(wc -l < dist/SHA256SUMS)" -eq 6
+if command -v minisign >/dev/null; then
+  minisign -G -W -p "$root/pub" -s "$root/key" >/dev/null
+  export GITHUB_REF_PROTECTED=true
+  YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 pub)
+  YMPT_MINISIGN_PRIVATE_KEY=$(cat key)
+  export YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
+  bash publish.sh
+  minisign -Vm dist/SHA256SUMS -P "$YMPT_MINISIGN_PUBLIC_KEY"
+  grep -Fxq '# ympt v0.1.4' dist/SHA256SUMS
+  if GITHUB_REF_PROTECTED=false bash publish.sh; then exit 1; fi
+  unset YMPT_MINISIGN_PRIVATE_KEY YMPT_MINISIGN_PUBLIC_KEY
+fi
 export VERSION=0.1.5-dev.42.g1234567 CHANNEL=dev GITHUB_REF_NAME=dev
 : >log
 bash publish.sh

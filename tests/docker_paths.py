@@ -18,6 +18,33 @@ def docker(*args):
 
 class DockerHarness(unittest.TestCase):
     metadata = None
+    linked = os.environ.get("YMPT_TEST_LINKS") == "1"
+
+    def configure_links(self, saved):
+        if not self.linked:
+            return
+        from unittest.mock import patch
+
+        target, self.s.data = it.torrent("ympt", name="linked.dat")
+        changed = patch.object(it, "TARGET", target)
+        changed.start()
+        self.addCleanup(changed.stop)
+        (self.data / "links").mkdir()
+        self.cfg["seed"]["policy"]["link_dir"] = saved + "/links"
+        self.cfg["clients"][0]["data_path_mappings"] = [
+            {"from": saved, "to": str(self.data) if self.native else "/mapped"}
+        ]
+
+    def expected_dir(self, saved, h):
+        if self.linked and h == it.TARGET:
+            self.assertTrue(
+                (self.data / "sample.dat").samefile(
+                    self.data / "links" / h / "linked.dat"
+                )
+            )
+            return saved + "/links/" + h
+        return saved
+
     transmission_rpc = it.TestCLI.transmission_rpc
     network = "host"
     native = False
@@ -65,6 +92,7 @@ class DockerHarness(unittest.TestCase):
                     if self.metadata
                     else []
                 ),
+                *(["-v", f"{self.data}:/mapped"] if self.linked else []),
                 os.environ["YMPT_IMAGE"],
             ]
         result = subprocess.run(
@@ -209,6 +237,7 @@ class DockerPaths(DockerHarness):
                 "torrent_source": {"mode": "local", "path_mappings": mappings},
             }
         ]
+        self.configure_links(saved)
         self.run_cli("config", "check", code=1)
         failed = self.run_cli("seed", "-y", "--no-cache", code=3)
         self.assertEqual(failed["summary"]["failed"], 1)
@@ -233,7 +262,9 @@ class DockerPaths(DockerHarness):
         self.assertEqual({t["hashString"] for t in rows}, {it.H, it.TARGET})
         self.assertTrue(
             all(
-                t["downloadDir"].rstrip("/") == saved and t["downloadedEver"] == 0
+                t["downloadDir"].rstrip("/")
+                == self.expected_dir(saved, t["hashString"])
+                and t["downloadedEver"] == 0
                 for t in rows
             )
         )

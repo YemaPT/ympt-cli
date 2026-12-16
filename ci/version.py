@@ -20,6 +20,7 @@ def git(*args):
 def docs_only(paths):
     return all(
         ("/" not in p and p.lower().endswith((".md", ".rst")))
+        or p.startswith((".github/ISSUE_TEMPLATE/", ".github/pull_request_template."))
         or p.startswith("docs/")
         and p.lower().endswith((".md", ".rst", ".txt", ".png", ".svg", ".jpg"))
         for p in paths

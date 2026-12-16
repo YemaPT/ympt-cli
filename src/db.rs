@@ -151,14 +151,14 @@ impl<'a> Db<'a> {
             .optional()?;
         Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
     }
-    pub fn put_trackers(&self, id: &str, h: &str, t: &[String]) -> Result<()> {
+    pub fn put_trackers(&self, id: &str, h: &str, t: &[String], domains: &[String]) -> Result<()> {
         if self.c.enabled && self.c.client_trackers.enabled {
             let sanitized: Vec<_> = t
                 .iter()
                 .filter_map(|s| {
                     let u = reqwest::Url::parse(s).ok()?;
                     let host = u.host_str()?;
-                    let uid = crate::domain::owner(s)
+                    let uid = crate::domain::owner(s, domains)
                         .map(|(uid, tid)| {
                             use base64::Engine;
                             format!(

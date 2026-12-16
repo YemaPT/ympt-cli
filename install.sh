@@ -22,6 +22,9 @@ case "$mirror" in
 esac
 base="https://github.com/$repo/releases"
 if [ "$tag" = latest ]; then base="$base/latest/download"; else base="$base/download/$tag"; fi
+if [ "$tag" != latest ]; then
+    printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.-]+)?$'
+fi
 name=ympt-$target
 mkdir -p "$dest"
 work=$(mktemp -d "$dest/.ympt-install.XXXXXXXX")
@@ -29,7 +32,18 @@ trap 'rm -rf "$work"' EXIT
 fetch() {
     curl --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 -fsSL "$1" -o "$2"
 }
-fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
+if [ -n "${YMPT_MINISIGN_PUBLIC_KEY:-}" ]; then
+    fetch "$mirror$base/SHA256SUMS" "$work/SHA256SUMS"
+    fetch "$mirror$base/SHA256SUMS.minisig" "$work/SHA256SUMS.minisig"
+    minisign -Vm "$work/SHA256SUMS" -P "$YMPT_MINISIGN_PUBLIC_KEY"
+    signed=$(sed -n '1s/^# ympt //p' "$work/SHA256SUMS")
+    printf '%s\n' "$signed" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'
+    if [ "$tag" != latest ]; then test "$tag" = "$signed"; fi
+    tag=$signed
+    base="https://github.com/$repo/releases/download/$tag"
+else
+    fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
+fi
 fetch "$mirror$base/$name" "$work/$name"
 (
     cd "$work"

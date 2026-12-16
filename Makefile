@@ -1,0 +1,41 @@
+PYTHON ?= python3
+TARGET ?= $(shell uname -m)-unknown-linux-musl
+export YMPT_BIN ?= target/debug/ympt
+
+.PHONY: test security remote docker fuzz-smoke
+test:
+	cargo fmt --check
+	cargo clippy --locked --all-targets -- -D warnings
+	cargo test --locked
+	cargo build --locked
+	$(PYTHON) ci/test_version.py
+	$(PYTHON) ci/test_security.py
+	$(PYTHON) tests/integration.py -v
+	$(PYTHON) tests/benchmark.py
+	sh tests/install.sh
+
+remote:
+	cargo build --locked
+	$(PYTHON) tests/remote.py -v
+	$(PYTHON) tests/interactive.py -v
+
+security:
+	bash ci/security.sh gitleaks
+	bash ci/security.sh cargo-audit
+	bash ci/security.sh actionlint
+
+docker: export YMPT_IMAGE = ympt:ci
+docker: export YMPT_TR_IMAGE = ympt-clients:ci
+docker: export YMPT_BT_IMAGE = ympt-clients:ci
+docker: export YMPT_BIN = target/$(TARGET)/debug/ympt
+docker:
+	cargo build --locked --target $(TARGET)
+	docker build -f ci/Dockerfile.clients -t $(YMPT_BT_IMAGE) ci
+	docker build -t $(YMPT_IMAGE) .
+	$(PYTHON) tests/docker_paths.py -v
+	$(PYTHON) tests/docker_clients.py -v
+	YMPT_TEST_LINKS=1 $(PYTHON) tests/docker_paths.py -v
+	YMPT_TEST_LINKS=1 $(PYTHON) tests/docker_clients.py -v
+
+fuzz-smoke:
+	cargo run --locked --manifest-path fuzz/Cargo.toml --bin bencode -- -runs=5000

@@ -174,6 +174,8 @@ pub struct Config {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
+    #[serde(default)]
+    pub tracker_domains: Vec<String>,
     pub host: String,
     pub auth_key: String,
     pub auth_key_file: Option<String>,
@@ -301,6 +303,7 @@ pub struct Filter {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    pub link_dir: Option<String>,
     pub enable_cross_seed: bool,
     pub enable_takeover: bool,
     pub takeover_mode: Takeover,
@@ -337,6 +340,13 @@ pub struct Policy {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Daemon {
+    pub listen: Option<std::net::SocketAddr>,
+    pub token: Option<String>,
+    #[serde(default)]
+    pub notify_on: NotifyOn,
+    #[serde(default)]
+    pub notify_format: NotifyFormat,
+    pub chat_id: Option<String>,
     pub pid_file: String,
     pub tasks: Tasks,
     pub webhook: Option<String>,
@@ -357,6 +367,8 @@ pub struct Schedule {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Upgrade {
+    pub proxy: Option<String>,
+    pub public_key: Option<String>,
     pub repo: String,
     pub mirror: Option<String>,
     pub allow_prerelease: bool,
@@ -518,6 +530,9 @@ pub fn mask(v: &mut Value) {
                         | "password"
                         | "headers"
                         | "proxy"
+                        | "mirror"
+                        | "token"
+                        | "chat_id"
                         | "webhook"
                         | "private_key_path"
                         | "auth_key_file"
@@ -538,7 +553,7 @@ pub fn mask(v: &mut Value) {
 }
 // Resolve repeated fields against the failing downloader. Do this only on
 // errors, keeping location tracking out of the normal configuration path.
-pub fn location(src: &str, key: &str, context: &str) -> String {
+pub fn location(src: &str, key: &str, context: &str, by_index: bool) -> String {
     if let Some((_, tail)) = context.split_once("clients[")
         && let Some((client, _)) = tail.split_once(']')
     {
@@ -547,18 +562,16 @@ pub fn location(src: &str, key: &str, context: &str) -> String {
             clients: Vec<BTreeMap<String, serde_saphyr::Spanned<Value>>>,
         }
         if let Ok(doc) = serde_saphyr::from_str::<Locations>(src) {
-            let entry =
-                if context.starts_with("clients[") && tail.contains("].") && !context.contains(' ')
-                {
-                    client
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| doc.clients.get(i))
-                } else {
-                    doc.clients
-                        .iter()
-                        .find(|c| c.get("id").is_some_and(|s| s.value == client))
-                };
+            let entry = if by_index {
+                client
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|i| doc.clients.get(i))
+            } else {
+                doc.clients
+                    .iter()
+                    .find(|c| c.get("id").is_some_and(|s| s.value == client))
+            };
             if let Some(fields) = entry {
                 if let Some(value) = fields.get(key) {
                     let loc = value.referenced;
@@ -635,9 +648,11 @@ impl Config {
         let mut cfg: Self = serde_path_to_error::deserialize(raw.clone()).map_err(|e| {
             let path = e.path().to_string();
             let key = path.rsplit('.').next().unwrap_or("");
-            let detail = if ["password", "headers", "auth_key", "proxy", "webhook"]
-                .iter()
-                .any(|k| path.contains(k))
+            let detail = if [
+                "password", "headers", "auth_key", "proxy", "webhook", "token", "chat_id",
+            ]
+            .iter()
+            .any(|k| path.contains(k))
             {
                 "字段类型错误".into()
             } else {
@@ -647,8 +662,19 @@ impl Config {
                 .strip_prefix("unknown field ")
                 .and_then(|s| s.split(char::from(96)).nth(1))
                 .unwrap_or(key);
-            anyhow::anyhow!("{path} {} {detail}", location(src, name, &path))
+            let position = location(src, name, &path, true);
+            anyhow::Error::new(ConfigError {
+                path,
+                position,
+                detail,
+            })
         })?;
+        if let Some(proxy) = &cfg.upgrade.proxy {
+            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 upgrade.proxy"))?;
+        }
+        if let Some(key) = &cfg.upgrade.public_key {
+            minisign_verify::PublicKey::from_base64(key).context("检查 upgrade.public_key")?;
+        }
         if let Some(name) = &cfg.upgrade.channel {
             crate::upgrade::validate_channel(name)?;
         }
@@ -657,7 +683,10 @@ impl Config {
         if let Some(path) = &s.auth_key_file {
             ensure!(s.auth_key.is_empty(), "auth_key_file 与 auth_key 二选一");
             s.auth_key = fs::read_to_string(expand(path))
-                .context("读取 yemapt.auth_key_file 失败")?
+                .context(ConfigError::field(
+                    "yemapt.auth_key_file",
+                    "读取密钥文件失败",
+                ))?
                 .trim_end()
                 .into();
         }
@@ -667,10 +696,36 @@ impl Config {
                 && !s.auth_key.contains(['\n', '\r', ';']),
             "yemapt.auth_key 仅填 API Auth Key 原值，去掉 Bearer、空白或 Cookie"
         );
+        if let Some(addr) = cfg.daemon.listen {
+            ensure!(addr.port() != 0, "daemon.listen 必须指定非零端口");
+            ensure!(
+                cfg.daemon
+                    .token
+                    .as_ref()
+                    .is_some_and(|t| (24..=256).contains(&t.len())
+                        && t.bytes().all(|b| b.is_ascii_graphic())),
+                "daemon.token 需要 24..256 字节的随机令牌"
+            );
+        }
+        if matches!(cfg.daemon.notify_format, NotifyFormat::Telegram) {
+            ensure!(
+                cfg.daemon.chat_id.as_ref().is_some_and(|x| !x.is_empty()),
+                "Telegram 需要 daemon.chat_id"
+            );
+        }
         if let Some(webhook) = &cfg.daemon.webhook {
             ensure!(
                 reqwest::Url::parse(webhook).is_ok_and(|u| matches!(u.scheme(), "http" | "https")),
                 "daemon.webhook 需要 HTTP(S) 地址"
+            );
+        }
+        for domain in &mut s.tracker_domains {
+            domain.make_ascii_lowercase();
+            ensure!(
+                !domain.is_empty()
+                    && reqwest::Url::parse(&format!("https://{domain}"))
+                        .is_ok_and(|u| u.host_str() == Some(domain.as_str())),
+                "yemapt.tracker_domains 需要精确主机名"
             );
         }
         ensure!(valid_url(&s.host), "yemapt.host 需要 HTTP(S) 地址");
@@ -705,6 +760,14 @@ impl Config {
                 reqwest::header::HeaderName::from_bytes(key.as_bytes())
                     .context("自定义 headers 名称无效")?;
                 reqwest::header::HeaderValue::from_str(value).context("自定义 headers 值无效")?;
+            }
+            if let Some(dir) = &c.seed.policy.link_dir {
+                ensure!(
+                    Path::new(dir).is_absolute()
+                        && !dir.split(['/', '\\']).any(|s| s == "..")
+                        && !c.seed.policy.auto_tmm,
+                    "link_dir 需要下载器绝对路径并关闭 auto_tmm"
+                );
             }
             let t = &c.torrent_source;
             ensure!(
@@ -762,10 +825,13 @@ impl Config {
         Ok(cfg)
     }
     pub fn require(&self, ids: &[String]) -> Result<()> {
-        ensure!(
-            !self.yemapt.auth_key.is_empty(),
-            "请填写 yemapt.auth_key 或 auth_key_file"
-        );
+        if self.yemapt.auth_key.is_empty() {
+            return Err(ConfigError::field(
+                "yemapt.auth_key",
+                "请填写 yemapt.auth_key 或 auth_key_file",
+            )
+            .into());
+        }
         ensure!(
             self.clients.iter().any(|c| c.enabled),
             "请至少启用一个 clients 实例"
@@ -779,3 +845,47 @@ impl Config {
         Ok(())
     }
 }
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyOn {
+    Always,
+    #[default]
+    Changes,
+    Failure,
+    Success,
+}
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyFormat {
+    #[default]
+    Json,
+    Telegram,
+    Bark,
+    Wechat,
+    Feishu,
+    Dingtalk,
+    Discord,
+}
+
+#[derive(Debug)]
+pub struct ConfigError {
+    pub path: String,
+    pub position: String,
+    detail: String,
+}
+impl ConfigError {
+    pub fn field(path: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            position: String::new(),
+            detail: detail.into(),
+        }
+    }
+}
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} {}", self.path, self.position, self.detail)
+    }
+}
+impl std::error::Error for ConfigError {}

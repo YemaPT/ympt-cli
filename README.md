@@ -4,7 +4,10 @@ YemaPT 辅种命令行工具。扫描 qBittorrent、Transmission、Deluge 或 rT
 
 ## 快速开始
 
-本地编译需要稳定版 Rust、Cargo 和平台 C 工具链。SQLite 随二进制编译。日常运行不需要 Python、OpenSSL 或外部数据库。
+Windows x64 可在可信的仓库副本中执行 `.\install.ps1`，默认安装到 `$HOME\.local\bin`。Linux 和 macOS 可使用 `sh install.sh`。首次安装建议从独立可信渠道确认公钥，设置 `YMPT_MINISIGN_PUBLIC_KEY` 并安装 minisign。安装脚本本身也需要从可信来源获取。
+
+
+本地编译需要 Rust 1.89 或更新版本、Cargo 和平台 C 工具链。SQLite 随二进制编译。日常运行不需要 Python、OpenSSL 或外部数据库。
 
 ```sh
 cargo build --release --locked
@@ -18,7 +21,7 @@ ympt seed --mode cross-seed --limit 1 -y
 
 向导会验证 AuthKey 和下载器，绑定实际账号 ID。也可以用 `ympt config init --template` 写出[入门模板](examples/config.yaml)，填写 `~/.ympt/config.yaml` 或设置 `YEMAPT_AUTH_KEY` 和 `QB_NAS_PASSWORD`。密钥来自 YemaPT 的个人中心 → 安全设置 → API Auth Key。只填写原值，去掉 Bearer 和网页 Cookie。
 
-入门模板和交互向导关闭异号接管。**手写配置省略 `enable_takeover` 时，以及生成完整模板时，默认允许接管。** 共享下载器首次执行前，请核对 `expected_user_id`、`only_takeover_users` 和 `ignore_foreign_users`。守护进程按配置自动执行，没有交互确认。
+**默认关闭异号接管。** 旧配置中显式写入的 `enable_takeover: true` 会继续生效。 共享下载器首次执行前，请核对 `expected_user_id`、`only_takeover_users` 和 `ignore_foreign_users`。守护进程按配置自动执行，没有交互确认。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -34,16 +37,18 @@ ympt seed --mode cross-seed --limit 1 -y
 | `ympt cache clear` | 删除过期及长期未见记录、按容量淘汰并执行 VACUUM |
 | `ympt cache clear --pt-miss` | 仅清理未收录记录。`--pt` 清理所有站点查询，`--all` 清理三级缓存，均保留历史 |
 | `ympt daemon --once-now` | 前台常驻，立即运行一次已启用任务，随后按配置调度 |
+| `ympt completions bash` | 输出补全脚本，支持 bash、zsh、fish、powershell 和 elvish |
+| `ympt man` | 输出可保存为 ympt.1 的手册 |
 | `ympt upgrade --check` | 查看 GitHub Release 版本和更新说明，不修改可执行文件 |
 
 ## 预演、归属和文件安全
 
-1. 按客户端和 `pieces_hash` 分组，跨实例去重后每批最多查询 100 个哈希。分片摘要为 `SHA1(十进制字节长度 + ":" + 原始 info.pieces)`，info hash 取自原始 Bencode 字典片段。仅支持包含 v1 分片的种子。每个 HTTP 响应或种子文件上限 64 MiB。
+1. 按客户端和 `pieces_hash` 分组，跨实例去重后每批最多查询 100 个哈希。分片摘要为 `SHA1(十进制字节长度 + ":" + 原始 info.pieces)`，info hash 取自原始 Bencode 字典片段。混合种使用 v1 分片。纯 v2 任务归为 `unsupported_v2`，不影响同批任务。每个 HTTP 响应或种子文件上限 64 MiB。
 2. 本号已做种时跳过整组。无法辨认的本站 UID、受保护账号、混合 Tracker 和多个异号冲突会阻止自动接管。来源筛选不会隐藏同组内的保护信息。`--info-hash` 只处理指定任务。开启本地分片缓存时，回调会按分片索引找出已知同源哈希，再向当前下载器核对是否存在及 Tracker 归属。已做种时跳过重复申请下载凭证，未指定的任务只读。缓存为空或关闭时，正式添加前仍会复查目标哈希。
-3. `seed check` 和 `--dry-run` 不申请下载凭证，不从站点下载种子，不更改下载器。两者允许更新本地缓存。当前 OpenAPI 分片查询只返回 ID，首次预演无法获知目标文件树，布局显示 `pending`。正式执行时校验并缓存目标布局，后续对同一 ID 可报告 `matched` 或 `mismatch`。
+3. `seed check` 和 `--dry-run` 不申请下载凭证，不从站点下载种子，不更改下载器。两者允许更新本地缓存。预演仅使用本地缓存判断目标布局，缓存缺失时显示 `pending`。正式执行时校验并缓存目标布局，后续对同一 ID 可报告 `matched` 或 `mismatch`。
 4. 写入前校验 Bencode、分片长度、数量、摘要、Tracker 用户和种子 ID，并重新读取源任务状态及真实文件树。源任务不完整、校验中、异常或目录改变时不注入。`only_completed: false` 只扩大盘点范围。`skip_checking: always` 仍受完种和布局门禁约束。
-5. 布局不同可选择 `skip`、`recheck_paused` 或 `auto_rename`。自动对齐仅在 qBittorrent 上使用，先暂停添加，再改目录或文件名并重校验。如果未及时确认完整，保留暂停状态，需核验后手动恢复。其他客户端按暂停校验处理。
-6. `replace` 先准备并验证新种，再移除旧条目并添加新种。移除操作不删除数据文件。**两个 RPC 之间无法保证原子性**。若添加失败，查看错误并从原种或已授权账号重新添加，避免直接重跑删除操作。相同 info hash 时可用 `update_tracker` 保留统计，哈希变化时回退到替换。rTorrent 采用插入新地址、确认启用后禁用旧地址的方式，需关注客户端重启后的 Tracker 状态。
+5. 布局不同可选择 `skip`、`recheck_paused` 或 `auto_rename`。另可配置四款客户端通用的 [`link_dir` 硬链接](docs/advanced.md)。内置改名仅在 qBittorrent 上使用，先暂停添加，再改目录或文件名并重校验。如果未及时确认完整，保留暂停状态，需核验后手动恢复。其他客户端按暂停校验处理。
+6. 同哈希接管原地更新 Tracker。rTorrent 先插入并确认新地址生效，再禁用旧地址。默认 `update_tracker` 遇到不同哈希会保留旧任务。显式选择 `replace` 时，先暂停添加不同哈希的新任务，核对完种状态、目录、文件和归属，再移除原任务且保留文件。校验尚未完成或响应不确定时，两项任务可能同时保留。核实后手动处理，避免重复删除。
 
 ```yaml
 yemapt:
@@ -134,7 +139,9 @@ export YMPT_USER="$(id -u):$(id -g)"
 docker compose up -d --no-build --pull never
 ```
 
-空目录首次启动会写入入门模板并待机。配置文件权限为 0600。Compose 默认以容器内 root 运行，Linux 上建议预先创建可写的 ympt-data 目录并按上例指定宿主机用户，这样普通用户也能编辑模板。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。可在 `daemon.webhook` 配置接收每轮摘要的 HTTP(S) 地址。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
+镜像包含可写临时目录和时区数据，Compose 默认使用 UTC，可设置 `TZ=Asia/Shanghai`。只读根文件系统运行时请加 `--tmpfs /tmp:rw,mode=1777`。SSH 公钥文件可只读挂载到 `/run/ssh/known_hosts` 并将 `torrent_source.known_hosts` 指向该路径。
+
+空目录首次启动会写入入门模板并待机。配置文件权限为 0600。Compose 默认以容器内 root 运行，Linux 上建议预先创建可写的 ympt-data 目录并按上例指定宿主机用户，这样普通用户也能编辑模板。编辑宿主机 `./ympt-data/config.yaml`，确保 URL 从容器内可达。保存触发在线检查，失败会显示 unhealthy 并保留上次有效配置。支持 SIGHUP 重读，SIGINT / SIGTERM 等待当前注入步骤结束。出站通知默认只在变更或失败时发送。详见[通知和入站回调](docs/advanced.md)。程序使用 PID 文件锁和单次写入锁。容器内升级请重新构建或拉取镜像。
 
 ## 安装与升级
 
@@ -148,7 +155,7 @@ ympt upgrade --channel stable
 ympt upgrade --version v0.1.0 -y
 ```
 
-默认使用正式版。可在配置中写入 `upgrade.channel: dev` 跟踪某一预览渠道，命令行的 `--channel` 仅对当前调用生效。显式切回 stable 可从预览版回退到最近的正式版。旧配置的 `allow_prerelease: true` 仍可用于跨渠道选择最高版本，设置渠道后以渠道为准。分支查询最多检查最近 1000 个发布。升级会验证来自原始发布源的 SHA-256 摘要和候选程序版本，校验和不能替代签名。
+默认使用正式版。可在配置中写入 `upgrade.channel: dev` 跟踪某一预览渠道，命令行的 `--channel` 仅对当前调用生效。显式切回 stable 可从预览版回退到最近的正式版。旧配置的 `allow_prerelease: true` 仍可用于跨渠道选择最高版本，设置渠道后以渠道为准。分支查询最多检查最近 1000 个发布。正式版有可信公钥时，先验证 Minisign 签名，再校验文件 SHA-256 和候选程序版本，镜像可覆盖全部下载。无公钥或选择预览渠道时仍从 GitHub 直取校验和。详见[签名与换钥](docs/releasing.md#发布签名)。
 
 `main` 上的程序变更通过测试后自动发布正式版，纯文档更新跳过发版。其他分支通过 GitHub Actions 手动发布预览版。容器用户拉取 `ghcr.io/yemapt/ympt-cli:latest` 或对应分支渠道镜像，并重新创建容器。
 

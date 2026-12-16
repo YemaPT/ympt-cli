@@ -21,6 +21,10 @@ pub struct Cli {
 }
 #[derive(Subcommand)]
 pub enum Command {
+    /// 生成当前版本的 Shell 补全脚本
+    Completions { shell: clap_complete::Shell },
+    /// 生成 roff 格式手册
+    Man,
     /// 扫描、跨站辅种与账号切换
     Seed(SeedArgs),
     /// 按配置定期执行，支持热加载
@@ -104,7 +108,7 @@ pub struct UpgradeArgs {
 pub enum SeedCmd {
     /// 只读核查收录和归属，不下载目标种子
     Check {
-        #[arg(long,default_value="all",value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete"])]
+        #[arg(long,default_value="all",value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete","unsupported_v2"])]
         filter: String,
     },
 }
@@ -138,10 +142,10 @@ pub struct SeedArgs {
     pub up_limit: Option<String>,
 }
 fn parse_hash(s: &str) -> Result<String, String> {
-    if crate::domain::valid_hash(s) {
+    if crate::domain::valid_hash(s) || crate::domain::v2_hash(s) {
         Ok(s.to_lowercase())
     } else {
-        Err("info_hash 应为 40 位十六进制".into())
+        Err("info_hash 应为 40 或 64 位十六进制".into())
     }
 }
 impl SeedArgs {

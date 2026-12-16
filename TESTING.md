@@ -20,6 +20,7 @@ sh tests/install.sh
 - Rust 测试覆盖命令定义、分片摘要、Bencode 结构与路径、归属、布局、配置、缓存淘汰和升级。Unix 升级测试在临时目录内运行测试程序的副本，验证错误摘要、错误版本与成功替换。
 - 集成测试覆盖配置合并、环境变量、密钥文件、迁移、三层缓存、101 个哈希分批、回调、账号保护、部分失败、超时重试、失效 ID、只读预演、布局不匹配、接管、退出码和信号。四个真实客户端用例需要下方环境变量，Unix 信号测试在 Windows 上自动跳过。
 - 性能用例预填 10,000 条完种任务的三级缓存，站点结果均为未收录。断言只读取一次任务列表，没有逐条读取分片、Tracker、文件树或重新查询收录。计时包含 CLI 启动和模拟服务响应，不含预填数据库。
+- 设置 `YMPT_TEST_LINKS=1` 重新运行两套 Docker 测试，会更换目标文件名并核对源和目标共享同一 inode。CI 对 12 种部署分别验证原布局和硬链接。镜像冒烟测试还会验证普通用户、上海时区和 50 万条缓存淘汰。
 - 安装测试使用本地 curl 替身，验证镜像 URL、原始来源摘要、安装结果，以及摘要格式错误或内容不匹配时保留旧文件。
 
 ## 真实下载器
@@ -55,7 +56,7 @@ docker compose build
 sh tests/container.sh target/aarch64-unknown-linux-musl/release/ympt
 ```
 
-最后一项使用与 Docker 引擎架构一致的静态 Linux 二进制。x86_64 机器需要换成对应的路径。测试从 Dockerfile 的 scratch 阶段组装发布镜像，断言镜像体积小于 10 MB，关闭网络，验证版本、自动生成模板、离线体检、未配置时待机和 SIGTERM 退出。临时容器、数据卷与测试镜像会清理。
+最后一项使用与 Docker 引擎架构一致的静态 Linux 二进制。x86_64 机器需要换成对应的路径。测试使用 Dockerfile 的时区和 scratch 阶段组装发布镜像，断言镜像体积小于 16 MB，关闭网络，验证版本、自动生成模板、离线体检、未配置时待机和 SIGTERM 退出。临时容器、数据卷与测试镜像会清理。
 
 ## 本机记录
 
@@ -181,3 +182,11 @@ export YMPT_TRANSMISSION=/usr/bin/transmission-daemon
 python3 tests/docker_clients.py -v
 python3 tests/docker_paths.py -v
 ```
+
+## 辅种与调度验收
+
+本轮使用本地回环服务及虚构账号，未向线上站点写入。Linux ARM64 上的四款真实下载器分别覆盖普通注入和硬链接注入，路径包含空格及中文。二者各自覆盖 CLI 在宿主机、下载器在宿主机、不同容器三种部署。硬链接用例额外断言目标与来源是同一个文件。
+
+`make remote` 包括 FTP、FTPS、SSH、SFTP 跨周期强制断开连接的测试。`tests/minisign.pub` 是一次性签名测试公钥，仅用于验证固定签名及篡改拒绝，不用于发行。安装和发布演练在临时目录生成独立测试密钥。`tests/install.ps1` 用本机二进制和模拟 HTTP 下载检查初装、覆盖安装及错误摘要保护。
+
+`test_layout` 验证首次 `seed check` 和 `seed --dry-run` 返回 `pending`，不申请下载凭证。正式执行下载目标种子后，后续预演能从本地缓存识别布局差异。

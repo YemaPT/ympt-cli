@@ -141,6 +141,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if q["id"] == ["111"]:
                     return self.reply({"success": False, "errorMessage": "种子不存在"})
                 return self.reply({"success": True, "data": "secret+token/="})
+        if op == "test-path-marker":
+            return self.reply(b"failed", 500)
         if op == "download1":
             if q.get("token") != ["secret+token/="]:
                 return self.reply(b"invalid token", 401)
@@ -192,6 +194,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             s.tasks = [t for t in s.tasks if t["hash"] != old]
             return self.reply(b"Ok.")
         if op == "add":
+            if getattr(s, "fail_add", False):
+                return self.reply(b"Fails.", 500)
             s.tasks.append(task(TARGET))
             s.trackers[TARGET] = announce(42)
             if s.version == b"2.15.1":
@@ -318,7 +322,13 @@ class TestCLI(unittest.TestCase):
                     "password": PASSWORD,
                 }
             ],
-            "seed": {"policy": {"add_interval": 0, "add_paused": True}},
+            "seed": {
+                "policy": {
+                    "add_interval": 0,
+                    "add_paused": True,
+                    "enable_takeover": True,
+                }
+            },
         }
         self.write()
 
@@ -487,13 +497,41 @@ class TestCLI(unittest.TestCase):
             self.assertFalse(self.s.calls["delete"])
         self.s.data = DATA
         self.cli("seed", "-y")
+        self.assertEqual(self.s.calls["delete"], 0)
+        self.assertEqual(self.s.calls["editTracker"], 1)
+        self.assertEqual(self.s.calls["add"], 0)
+
+    def test_takeover_failure_preserves_original(self):
+        self.s.trackers[H] = announce(77)
+        policy = self.cfg["seed"]["policy"]
+        policy.pop("enable_takeover")
+        self.write()
+        self.cli("seed", "-y")
+        self.assertEqual(self.s.calls["generateDownloadKey.json"], 0)
+        policy.update(enable_takeover=True, takeover_mode="update_tracker")
+        self.write()
+        self.cli("seed", "-y")
+        self.assertEqual(self.s.calls["add"], 0)
+        policy.update(takeover_mode="replace")
+        self.write()
+        self.s.fail_add = True
+        self.cli("seed", "-y", code=3)
+        self.assertEqual(self.s.calls["delete"], 0)
+        self.assertEqual(self.s.tasks[0]["hash"], H)
+        self.s.fail_add = False
+        self.assertEqual(self.cli("seed", "-y")["summary"]["taken_over"], 1)
         self.assertEqual(self.s.calls["delete"], 1)
         self.assertIn(
             b"deleteFiles=false",
             next(b for op, b, _ in self.s.requests if op == "delete"),
         )
-        self.assertIn(
-            b'name="paused"', next(b for op, b, _ in self.s.requests if op == "add")
+
+    def test_v2_mixed_list(self):
+        self.s.tasks.append(task("a" * 64))
+        self.cli("config", "check")
+        result = self.cli("seed", "check")
+        self.assertEqual(
+            result["summary"]["counts"], {"unsupported_v2": 1, "cross-seed": 1}
         )
 
     def test_stale_negative(self):
@@ -562,12 +600,139 @@ class TestCLI(unittest.TestCase):
         self.cli("seed", "check")
         self.assertEqual(sorted(map(len, self.s.queries)), [1, 100])
 
+    def test_custom_domain(self):
+        self.cfg["yemapt"]["tracker_domains"] = ["tracker.example.org"]
+        self.write()
+        self.s.trackers[H] = announce(42).replace(
+            "tracker.yemapt.org", "tracker.example.org"
+        )
+        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "seeding")
+        self.s.trackers[H] = self.s.trackers[H].replace(
+            "example.org", "example.org.invalid"
+        )
+        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "cross-seed")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX links")
+    def test_verified_hardlinks(self):
+        root = self.home.resolve()
+        links = root / "links"
+        links.mkdir()
+        source = root / "renamed.dat"
+        self.s.filename = source.name
+        self.cfg["clients"][0]["data_path_mappings"] = [
+            {"from": "/tmp/data", "to": str(root)}
+        ]
+        self.cfg["seed"]["policy"].update(link_dir="/tmp/data/links", add_paused=False)
+        self.write()
+        self.cli("seed", "check")
+        self.assertFalse(list(links.iterdir()))
+        source.write_bytes(b"x" * len(PAYLOAD))
+        self.cli("seed", "-y", code=3)
+        self.assertFalse(list(links.iterdir()))
+        source.unlink()
+        source.symlink_to(self.path)
+        self.cli("seed", "-y", code=3)
+        self.assertFalse(self.s.calls["add"])
+        source.unlink()
+        source.write_bytes(PAYLOAD)
+        result = self.cli("seed", "-y")
+        self.assertEqual(result["summary"]["added"], 1)
+        self.assertTrue(source.samefile(links / TARGET / "sample.dat"))
+        body = next(b for op, b, _ in self.s.requests if op == "add")
+        self.assertIn(f"/tmp/data/links/{TARGET}".encode(), body)
+        self.assertIn(b'name="stopped"\r\n\r\ntrue', body)
+        self.assertFalse(self.s.calls["renameFile"])
+        self.s.tasks = [task()]
+        self.cli("seed", "-y", code=3)
+        self.assertEqual(source.read_bytes(), PAYLOAD)
+
+    def test_bad_config_field_and_help(self):
+        self.cfg["daemon"] = {"notify_on": "unknown"}
+        self.write()
+        self.assertEqual(
+            json.loads(self.cli("config", code=2))["config_path"], "daemon.notify_on"
+        )
+        for shell in ("bash", "zsh", "fish", "powershell"):
+            self.assertIn(
+                "ympt", self.cli("completions", shell, json_out=False).lower()
+            )
+        self.assertIn("ympt", self.cli("man", json_out=False).lower())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX signals")
+    def test_authenticated_trigger(self):
+        with socket.socket() as port:
+            port.bind(("127.0.0.1", 0))
+            address = f"127.0.0.1:{port.getsockname()[1]}"
+        token = "temporary-local-test-token"
+        self.cfg["daemon"] = {
+            "listen": address,
+            "token": token,
+            "tasks": {"seed": {"enabled": False}},
+            "webhook": self.url + "/api/webhooks/test-path-marker",
+            "notify_format": "discord",
+        }
+        self.write()
+        self.assertNotIn(token, str(self.cli("config")))
+        index = self.s.index
+        self.s.index = {}
+        self.cli("seed", "check")
+        self.assertEqual(self.cli("cache")["misses"], 1)
+        self.s.index = index
+
+        def post(key, hashval):
+            req = urllib.request.Request(
+                f"http://{address}/api/webhook",
+                data=json.dumps({"info_hash": hashval}).encode(),
+                headers={"Authorization": "Bearer " + key},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=3) as res:
+                    return res.status
+            except urllib.error.HTTPError as err:
+                err.close()
+                return err.code
+
+        with subprocess.Popen(
+            [BIN, "daemon", "--json", "-vv"],
+            env=self.env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as proc:
+            try:
+                self.until((self.home / "healthy").exists)
+                self.assertEqual(post("incorrect", H), 401)
+                self.assertEqual(post(token, "bad"), 400)
+                self.assertFalse(self.s.calls["add"])
+                self.assertEqual(post(token, H), 202)
+                self.until(lambda: self.s.calls["test-path-marker"] > 0)
+            finally:
+                proc.terminate()
+                out, err = proc.communicate(timeout=8)
+        self.assertEqual(json.loads(out)["summary"]["added"], 1)
+        logs = b"".join(p.read_bytes() for p in (self.home / "logs").glob("*.log"))
+        for secret in (b"test-path-marker", token.encode()):
+            self.assertNotIn(secret, logs + out + err)
+        self.assertIn("通知发送失败".encode(), err)
+        self.assertIn(
+            "content",
+            json.loads(
+                next(b for op, b, _ in self.s.requests if op == "test-path-marker")
+            ),
+        )
+
     def test_layout(self):
         self.s.filename = "renamed.dat"
         self.cfg["seed"]["policy"]["layout_mismatch_policy"] = "skip"
         self.write()
+        for command in ("check", "--dry-run"):
+            item = self.cli("seed", command)["items"][0]
+            self.assertEqual(item["layout"], "pending")
+        self.assertFalse(self.s.calls["generateDownloadKey.json"])
+        self.assertFalse(self.s.calls["download1"])
         self.assertEqual(self.cli("seed", "-y")["items"][0]["result"], "mismatch")
         r = self.cli("seed", "check", "--filter", "mismatch")
+        self.assertEqual(r["items"][0]["layout"], "mismatch")
+        self.assertEqual(self.s.calls["generateDownloadKey.json"], 1)
         self.assertEqual(len(r["items"]), 1)
         self.assertFalse(self.s.calls["add"])
         self.cfg["seed"]["policy"]["layout_mismatch_policy"] = "auto_rename"

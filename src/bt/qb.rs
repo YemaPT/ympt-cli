@@ -46,7 +46,7 @@ impl Bt<'_> {
         }
         send(req)?.json()
     }
-    fn qb_post(&self, op: &str, params: &[(&str, &str)]) -> Result<()> {
+    pub(super) fn qb_post(&self, op: &str, params: &[(&str, &str)]) -> Result<()> {
         let r = send(
             self.http
                 .post(self.qb_url(&format!("torrents/{op}")))
@@ -62,7 +62,17 @@ impl Bt<'_> {
                 let size = v["total_size"].as_u64().unwrap_or_else(|| num(v, "size"));
                 let state = strval(v, "state");
                 Ok(Task {
-                    hash: strval(v, "hash").to_lowercase(),
+                    hash: if v["infohash_v1"]
+                        .as_str()
+                        .is_some_and(|s| s.is_empty() || s.bytes().all(|b| b == b'0'))
+                        && v["infohash_v2"]
+                            .as_str()
+                            .is_some_and(|s| v2_hash(s) && s.bytes().any(|b| b != b'0'))
+                    {
+                        strval(v, "infohash_v2").to_lowercase()
+                    } else {
+                        strval(v, "hash").to_lowercase()
+                    },
                     name: strval(v, "name"),
                     dir: strval(v, "save_path"),
                     source: String::new(),
@@ -132,7 +142,6 @@ impl Bt<'_> {
     }
     pub(super) fn qb_apply(&self, a: &Plan) -> Result<()> {
         let p = &self.c.seed.policy;
-        let old = &a.task.hash;
         let h = &a.torrent.hash;
         let tags = a.tags.join(",");
         let category = &a.category;
@@ -212,10 +221,6 @@ impl Bt<'_> {
             .text(if v5 { "stopped" } else { "paused" }, a.paused.to_string())
             .text("sequentialDownload", p.sequential_download.to_string())
             .text("firstLastPiecePrio", p.first_last_piece_prio.to_string());
-        if a.replace {
-            self.qb_post("delete", &[("hashes", old), ("deleteFiles", "false")])?;
-            self.wait_qb(old, false)?;
-        }
         let r = send(self.http.post(self.qb_url("torrents/add")).multipart(form))?;
         // WebAPI 2.15 returns a JSON result instead of the legacy Ok. response.
         if r.text() != "Ok." && !r.body.is_empty() {

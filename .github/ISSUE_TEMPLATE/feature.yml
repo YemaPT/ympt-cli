@@ -1,0 +1,14 @@
+name: 功能建议
+description: 描述使用场景、期望的命令和兼容性
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 需要解决的问题和当前做法
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的命令、JSON 行为及涉及的下载器
+      description: 使用虚构示例，勿提交真实站点或账号数据。

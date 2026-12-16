@@ -351,9 +351,6 @@ impl Bt<'_> {
                 .join(",");
             args.push(json!(format!("{method}={params}")))
         }
-        if a.replace {
-            self.xml("d.erase", &[json!(a.task.hash.to_uppercase())])?;
-        }
         self.xml(
             if a.paused {
                 "load.raw"

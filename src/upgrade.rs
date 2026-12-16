@@ -34,6 +34,25 @@ fn candidate(release: &Value, channel: Option<&str>) -> Option<Version> {
     Some(v)
 }
 
+fn verify_manifest(key: &str, bytes: &[u8], signature: &str) -> Result<(String, String)> {
+    let key = minisign_verify::PublicKey::from_base64(key)?;
+    let sig = minisign_verify::Signature::decode(signature)?;
+    key.verify(bytes, &sig, false)
+        .context("发布清单签名校验失败")?;
+    let sums = std::str::from_utf8(bytes)?;
+    let tag = sums
+        .lines()
+        .next()
+        .and_then(|s| s.strip_prefix("# ympt "))
+        .context("发布清单没有版本")?;
+    let v = version(tag)?;
+    ensure!(
+        tag == format!("v{v}") && v.pre.is_empty() && v.build.is_empty(),
+        "签名仅接受正式版本"
+    );
+    Ok((tag.to_owned(), sums.to_owned()))
+}
+
 pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     let repo = &cfg.repo;
     ensure!(
@@ -43,7 +62,22 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
                 .all(|c| c.is_ascii_alphanumeric() || "-_/.".contains(c)),
         "upgrade.repo 应为 owner/repo"
     );
-    let client = http::builder(Duration::from_secs(90))
+    let prefix = a
+        .mirror
+        .as_ref()
+        .or(cfg.mirror.as_ref())
+        .map(|s| format!("{}/", s.trim_end_matches('/')))
+        .unwrap_or_default();
+    ensure!(
+        prefix.is_empty() || prefix.starts_with("https://"),
+        "镜像必须使用 HTTPS"
+    );
+    let mut builder = http::builder(Duration::from_secs(90));
+    if let Some(proxy) = &cfg.proxy {
+        builder = builder
+            .proxy(reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 upgrade.proxy"))?)
+    }
+    let client = builder
         .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()?;
@@ -52,7 +86,28 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     if let Some(name) = channel {
         validate_channel(name)?;
     }
-    let rel = if let Some(tag) = &a.version {
+    let key = option_env!("YMPT_MINISIGN_PUBLIC_KEY")
+        .filter(|k| !k.is_empty())
+        .or(cfg.public_key.as_deref());
+    let mut verified = None;
+    let preview = channel.map_or(cfg.allow_prerelease, |c| c != "stable");
+    let rel = if let Some(key) = key
+        && !preview
+    {
+        let path = match &a.version {
+            Some(v) => format!("download/v{}", version(v)?),
+            None => "latest/download".to_owned(),
+        };
+        let endpoint = format!("{prefix}https://github.com/{repo}/releases/{path}/SHA256SUMS");
+        let bytes = http::send(client.get(&endpoint))?.body;
+        let sig = http::send(client.get(format!("{endpoint}.minisig")))?.text();
+        let (tag, sums) = verify_manifest(key, &bytes, &sig)?;
+        if let Some(requested) = &a.version {
+            ensure!(version(requested)? == version(&tag)?, "签名版本与请求不符");
+        }
+        verified = Some(sums);
+        json!({"tag_name":tag})
+    } else if let Some(tag) = &a.version {
         version(tag)?;
         http::send(client.get(format!("{base}/tags/{tag}")))?.json()?
     } else if channel.map_or(cfg.allow_prerelease, |c| c != "stable") {
@@ -78,6 +133,7 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     };
     let tag = rel["tag_name"].as_str().context("缺少 tag_name")?;
     let latest = version(tag)?;
+    ensure!(tag == format!("v{latest}"), "非法版本标签");
     let current = version(env!("CARGO_PKG_VERSION"))?;
     let switching = a.channel.is_some()
         && !current.pre.is_empty()
@@ -101,20 +157,17 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
             return Ok(result);
         }
     }
-    let prefix = a
-        .mirror
-        .as_ref()
-        .or(cfg.mirror.as_ref())
-        .map(|s| format!("{}/", s.trim_end_matches('/')))
-        .unwrap_or_default();
     ensure!(
-        prefix.is_empty() || prefix.starts_with("https://"),
-        "镜像必须使用 HTTPS"
+        a.force || latest >= current || switching,
+        "明确指定 --force 才可回退"
     );
     let origin = format!("https://github.com/{repo}/releases/download/{tag}");
     let name = format!("ympt-{}{}", env!("TARGET"), std::env::consts::EXE_SUFFIX);
     // Keep the checksum independent of the download mirror.
-    let sums = http::send(client.get(format!("{origin}/SHA256SUMS")))?.text();
+    let sums = match verified {
+        Some(s) => s,
+        None => http::send(client.get(format!("{origin}/SHA256SUMS")))?.text(),
+    };
     let bytes = http::send(client.get(format!("{prefix}{origin}/{name}")))?.body;
     install_verified(&name, &sums, &bytes, &latest)?;
     result["updated"] = json!(true);
@@ -182,6 +235,8 @@ mod tests {
         let copy = tmp.path().join("ympt-update-fixture");
         fs::copy(exe, &copy)?;
         let copy = copy.canonicalize()?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o750))?;
         let child = Command::new(&copy)
             .env("YMPT_TEST_COPY", &copy)
             .args(["--exact", "upgrade::tests::replace_disposable_copy"])
@@ -191,6 +246,7 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&child.stdout)
         );
+        assert_eq!(fs::metadata(&copy)?.permissions().mode() & 0o777, 0o750);
         assert_eq!(fs::read(copy)?, CANDIDATE);
         Ok(())
     }
@@ -217,5 +273,20 @@ fn release_channels() -> Result<()> {
     let v = candidate(&row, Some("dev")).context("dev")?;
     assert!(v > version("0.1.4-dev.9.gdeadbee")? && v < version("0.1.4")?);
     assert!(validate_channel("feature-rss").is_ok() && validate_channel("../dev").is_err());
+    Ok(())
+}
+
+#[test]
+fn signed_manifest() -> Result<()> {
+    let key = include_str!("../tests/minisign.pub")
+        .lines()
+        .nth(1)
+        .context("test public key")?;
+    let sig = r#"untrusted comment: signature from minisign secret key
+RUTC1FIyjHoXPcDoOWXUsb51slqxIdYoAWHUymd/4M9yI7qaqyO+y0uvnA6UfQHIOuaqwRkHwFNVzGwjZCeAlrPgc32JfXq21Qw=
+trusted comment: ympt v1.0.0
+UcU7ExFfg48dWzk2OJumcLYkf9EnVcop8Qly9sP9QXSXS4mPtcWuJfjnOPedxHjw2s9ovQJECOcPjJxNR0NRAw=="#;
+    assert_eq!(verify_manifest(key, b"# ympt v1.0.0\n", sig)?.0, "v1.0.0");
+    assert!(verify_manifest(key, b"# ympt v2.0.0\n", sig).is_err());
     Ok(())
 }

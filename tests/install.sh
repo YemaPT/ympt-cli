@@ -19,7 +19,8 @@ case "$(uname -s)" in
   *) exit 1 ;;
 esac
 export asset="ympt-$target"
-export checksum="$(shasum -a 256 "$fixture" | awk '{print $1}')"
+checksum="$(shasum -a 256 "$fixture" | awk '{print $1}')"
+export checksum
 cat > "$base/curl" <<'STUB'
 #!/bin/sh
 set -eu
@@ -27,6 +28,7 @@ while [ "$#" -gt 3 ]; do shift; done
 test "$2" = -o
 url="https://github.com/$YMPT_REPO/releases/download/$YMPT_VERSION"
 case "$1" in
+  "$YMPT_MIRROR$url/SHA256SUMS"*) cp "$signed/${1##*/}" "$3" ;;
   "$url/SHA256SUMS") printf '%s  %s\n' "$checksum" "$asset" >"$3" ;;
   "$YMPT_MIRROR$url/$asset") cp "$fixture" "$3" ;;
   *) exit 1 ;;
@@ -40,3 +42,16 @@ for invalid in bad "$(printf '%064d' 0)"; do
     if checksum="$invalid" sh install.sh >"$base/log" 2>&1; then exit 1; fi
     test "$(cat "$YMPT_INSTALL_DIR/ympt")" = "previous version"
 done
+
+if command -v minisign >/dev/null && ! printf '%s' "$YMPT_VERSION" | grep -q '-'; then
+    export signed="$base"
+    minisign -G -W -p "$base/pub" -s "$base/key" >/dev/null
+    YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 "$base/pub")
+    export YMPT_MINISIGN_PUBLIC_KEY
+    printf '# ympt %s\n%s  %s\n' "$YMPT_VERSION" "$checksum" "$asset" >"$base/SHA256SUMS"
+    minisign -S -s "$base/key" -m "$base/SHA256SUMS"
+    sh install.sh
+    cmp "$fixture" "$YMPT_INSTALL_DIR/ympt"
+    printf 'tamper\n' >>"$base/SHA256SUMS"
+    if sh install.sh >"$base/log" 2>&1; then exit 1; fi
+fi

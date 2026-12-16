@@ -58,8 +58,8 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 | 操作 | 结果 |
 |---|---|
-| PR 或普通分支 push | 运行 CI，含四下载器、12 种 Docker 部署及模拟账号验收 |
-| main 仅修改根目录 Markdown、RST 或 docs 下的文档与常见图片 | CI 照常执行，跳过真实下载和发版 |
+| PR 或普通分支 push | 运行 CI，含四下载器、12 种 Docker 部署的普通与硬链接两组测试及模拟账号验收 |
+| main 仅修改根目录 Markdown、RST 、docs 下的文档与常见图片或 Issue 与 PR 模板 | CI 照常执行，跳过真实下载和发版 |
 | main 其他 push | 完整测试后自动发布，首次 v0.1.0，以后取最高稳定标签的 Patch 加一 |
 | Run workflow 选择 main | patch、minor、major 或 custom，custom 要填更高的稳定版本号。已有正式标签的提交跳过重复 Patch，明确选择 minor、major、custom 可为同一提交发布更高版本 |
 | Run workflow 选择非 main 分支 | 使用下一个候选 Patch 发布预览版，跳过真实账号，忽略版本递增类型 |
@@ -81,3 +81,11 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 ## 本地演练
 
 使用 Python 3.11 以上运行 `python3 ci/test_version.py`。在 Linux 上运行 `bash ci/test_publish.sh` 使用临时 gh 和 docker 替身测试发布顺序，不访问外部仓库。安装四款下载器和 python3-libtorrent 后，按 TESTING.md 指定下载器环境变量，运行 `python3 tests/live_offline.py -v` 验证完整账号测试流程。真实入口为 `tests/prepare_live.py`，仅在明确配置三个环境变量后访问站点。
+
+## 发布签名
+
+1. 从可信环境离线生成独立 Minisign 密钥对。CI 使用 `minisign -G -W` 生成的无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
+2. 仓库变量 `YMPT_MINISIGN_PUBLIC_KEY` 放公钥文件第二行。Environment `release-signing` 仅允许受保护的 main 分支，Secret `YMPT_MINISIGN_PRIVATE_KEY` 放完整多行私钥。`ci/github_security.py` 会检查或初始化此环境及 live-test 的分支限制。preview 环境不存放任何密钥。建议对签名环境额外要求人工审核。
+3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本、平台文件及 `ympt-extras.tar.gz` 的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
+4. 公钥需通过独立可信渠道分发。安装脚本支持环境变量 `YMPT_MINISIGN_PUBLIC_KEY`，签名模式依赖本机 minisign。CLI 有内置验证器，未内置公钥时可配置 `upgrade.public_key`。正式版签名验证失败不会退回无签名下载。`upgrade.proxy` 单独控制升级流量。镜像应支持 GitHub 的 latest/download 和 download/vX.Y.Z 路径。降级需显式 `--force`，切换预览渠道除外。
+5. 换钥前用旧钥签发过渡版本并在该版本编入新公钥。当前自动发布任务要求同一把公钥验签，需要为过渡版本单独审核构建和签名流程。密钥泄露时立即停发、撤销并通过独立渠道公布新公钥，提示用户手工重装。镜像仍可隐藏最新版本，首次安装请独立核对版本。

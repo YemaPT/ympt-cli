@@ -37,11 +37,19 @@ jobs:
           python-version: "3.12"
       - run: rustup default stable
       - run: rustup component add clippy rustfmt
+      - if: runner.os == 'Linux'
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal
+          cargo +1.89.0 test --locked
+          cargo run --locked --manifest-path fuzz/Cargo.toml --bin bencode -- -runs=5000
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
       - run: python ci/test_version.py
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./tests/install.ps1
       - if: runner.os != 'Linux'
         run: python tests/integration.py -v
       - if: runner.os == 'Linux'
@@ -53,6 +61,7 @@ jobs:
           python -m pip install asyncssh pyftpdlib pyopenssl pexpect
           python tests/remote.py -v
           python tests/interactive.py -v
+          sudo apt-get install -y minisign
           sh -n install.sh
           sh tests/install.sh
           python ci/test_security.py
@@ -80,10 +89,12 @@ jobs:
           docker build -f ci/Dockerfile.clients -t "$YMPT_BT_IMAGE" ci
           mkdir -p "$RUNNER_TEMP/cli"
           cp "$YMPT_BIN" "$RUNNER_TEMP/cli/ympt"
-          sed -n '/^FROM scratch/,$p' Dockerfile | sed 's|COPY --from=build /ympt|COPY ympt|' > "$RUNNER_TEMP/cli/Dockerfile"
+          sed -n '/^FROM alpine:.* AS runtime/,$p' Dockerfile | sed 's|COPY --from=build /ympt|COPY ympt|' > "$RUNNER_TEMP/cli/Dockerfile"
           docker build -t "$YMPT_IMAGE" "$RUNNER_TEMP/cli"
           python3 tests/docker_paths.py -v
           python3 tests/docker_clients.py -v
+          YMPT_TEST_LINKS=1 python3 tests/docker_paths.py -v
+          YMPT_TEST_LINKS=1 python3 tests/docker_clients.py -v
 
   gate:
     name: ympt-ci-required

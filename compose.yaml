@@ -4,6 +4,8 @@ services:
     user: "${YMPT_USER:-0:0}"
     build: .
     restart: unless-stopped
+    environment:
+      TZ: "${TZ:-UTC}"
     command: ["daemon"]
     stop_grace_period: 2m
     volumes:

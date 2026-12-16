@@ -57,10 +57,10 @@ fn rtorrent_resume_preserves_info() -> Result<()> {
 fn tracker_requires_exact_domain_and_valid_payload() {
     let uid = STANDARD.encode("hmac\t123456\t1024\t123");
     let url = format!("https://tr.yemapt.org/announce?uid={uid}");
-    assert_eq!(owner(&url), Some((1024, 123)));
-    assert!(owner(&url.replace("yemapt.org", "yemapt.org.invalid")).is_none());
-    assert!(owner(&format!("{url}&uid={uid}")).is_none());
-    assert!(owner("https://yemapt.org/?uid=bad").is_none());
+    assert_eq!(owner(&url, &[]), Some((1024, 123)));
+    assert!(owner(&url.replace("yemapt.org", "yemapt.org.invalid"), &[]).is_none());
+    assert!(owner(&format!("{url}&uid={uid}"), &[]).is_none());
+    assert!(owner("https://yemapt.org/?uid=bad", &[]).is_none());
 }
 #[test]
 fn config_inheritance_and_units() -> Result<()> {
@@ -127,7 +127,12 @@ fn prune_limits_and_history() -> Result<()> {
     db.clear("expired")?;
     assert_eq!(db.local("a")?, None);
     assert_eq!(db.pt("b")?, Some(Some(2)));
-    db.put_trackers("a", "h", &["https://yemapt.org/announce?uid=secret".into()])?;
+    db.put_trackers(
+        "a",
+        "h",
+        &["https://yemapt.org/announce?uid=secret".into()],
+        &[],
+    )?;
     let stored = db
         .conn
         .query_row("SELECT trackers_json FROM client_tracker_cache", [], |r| {
@@ -154,5 +159,20 @@ fn miss_ttl_zero_disables_only_negative_cache() -> Result<()> {
     db.put_pt("def", Some(7))?;
     assert_eq!(db.pt("abc")?, None);
     assert_eq!(db.pt("def")?, Some(Some(7)));
+    Ok(())
+}
+
+#[test]
+fn v2_and_legacy_names() -> Result<()> {
+    let v2 = b"d4:infod9:file treed1:xdee12:meta versioni2eee".to_vec();
+    assert!(matches!(Torrent::read(v2),Err(e) if e.is::<domain::UnsupportedV2>()));
+    let old=b"d4:infod6:lengthi1e4:name1:\xff10:name.utf-81:x12:piece lengthi1e6:pieces20:abcdefghijklmnopqrstee".to_vec();
+    assert_eq!(Torrent::read(old)?.files[0].0, "x");
+    assert!(Torrent::read(vec![b'l'; 66]).is_err());
+    assert!(Torrent::read(b"d1:ai1e1:ai2ee".to_vec()).is_err());
+    assert!(!links::compatible(
+        &vec![("a".into(), 2)],
+        &vec![("x".into(), 1), ("y".into(), 1)]
+    ));
     Ok(())
 }

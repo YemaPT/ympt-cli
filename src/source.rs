@@ -5,7 +5,7 @@ use russh_sftp::client::SftpSession;
 use std::{
     fs,
     net::{TcpStream, ToSocketAddrs},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -32,6 +32,7 @@ impl client::Handler for Host {
     }
 }
 struct Ssh {
+    last_read: std::time::Instant,
     session: client::Handle<Host>,
     sftp: Option<SftpSession>,
 }
@@ -73,7 +74,11 @@ impl Ssh {
         } else {
             None
         };
-        Ok(Self { session, sftp })
+        Ok(Self {
+            session,
+            sftp,
+            last_read: std::time::Instant::now(),
+        })
     }
     async fn read(&self, path: &str) -> Result<Vec<u8>> {
         let mut buf = vec![];
@@ -184,9 +189,9 @@ impl Pool {
             "非法 torrent 路径"
         );
         self.read_path(c, path).with_context(|| {
-            format!(
-                "clients[{}].torrent_source.path_mappings 检查挂载和读取权限 {original} → {path}",
-                c.id
+            ConfigError::field(
+                format!("clients[{}].torrent_source.path_mappings", c.id),
+                format!("检查挂载和读取权限 {original} → {path}"),
             )
         })
     }
@@ -195,16 +200,7 @@ impl Pool {
         let timeout = c.timeout.duration();
         match s.mode {
             Mode::Local | Mode::Api => {
-                let f = fs::File::open(path).with_context(|| {
-                    let list = fs::read_dir(Path::new(path).parent().unwrap_or(Path::new(".")))
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .take(20)
-                        .map(|e| e.file_name())
-                        .collect::<Vec<_>>();
-                    format!("目录前 20 项 {list:?}")
-                })?;
+                let f = fs::File::open(path)?;
                 http::bounded(f)
             }
             Mode::Webdav => {
@@ -220,36 +216,99 @@ impl Pool {
                     [self.next.fetch_add(1, Ordering::Relaxed) % self.slots.len()]
                 .lock()
                 .map_err(|_| anyhow::anyhow!("连接池异常"))?;
-                if guard.is_none() {
-                    *guard = Some(match s.mode {
-                        Mode::Sftp | Mode::Ssh => {
-                            let rt = tokio::runtime::Builder::new_current_thread()
-                                .enable_all()
-                                .build()?;
-                            let client = rt.block_on(async {
-                                tokio::time::timeout(timeout, Ssh::connect(s)).await
-                            })??;
-                            Connection::Ssh(rt, Box::new(client))
+                let started = std::time::Instant::now();
+                loop {
+                    let reused = guard.is_some();
+                    let remaining = || {
+                        timeout
+                            .checked_sub(started.elapsed())
+                            .context("远程读取超时")
+                    };
+                    let timeout = remaining()?;
+                    if guard.is_none() {
+                        *guard = Some(match s.mode {
+                            Mode::Sftp | Mode::Ssh => {
+                                let rt = tokio::runtime::Builder::new_current_thread()
+                                    .enable_all()
+                                    .build()?;
+                                let client = rt.block_on(async {
+                                    tokio::time::timeout(timeout, Ssh::connect(s)).await
+                                })??;
+                                Connection::Ssh(rt, Box::new(client))
+                            }
+                            Mode::Ftp | Mode::Ftps => Connection::Ftp(Box::new(ftp(s, timeout)?)),
+                            _ => bail!("未知来源"),
+                        })
+                    }
+                    let mut conn = guard.take().context("远程连接初始化失败")?;
+                    let timeout = remaining()?;
+                    // Drive the single-thread SSH runtime after idle time. A closed channel
+                    // may otherwise leave an SFTP request waiting for its full timeout.
+                    if let Connection::Ssh(rt, ssh) = &mut conn
+                        && reused
+                        && ssh.last_read.elapsed() >= Duration::from_secs(1)
+                    {
+                        let ping = rt.block_on(async {
+                            tokio::time::timeout(
+                                (timeout / 3).min(Duration::from_secs(3)),
+                                ssh.session.send_ping(),
+                            )
+                            .await
+                        });
+                        if !matches!(ping, Ok(Ok(()))) || ssh.session.is_closed() {
+                            continue;
                         }
-                        Mode::Ftp | Mode::Ftps => Connection::Ftp(Box::new(ftp(s, timeout)?)),
-                        _ => bail!("未知来源"),
-                    })
+                    }
+                    let timeout = remaining()?;
+                    let read = (|| -> Result<Vec<u8>> {
+                        Ok(match &mut conn {
+                            Connection::Ssh(rt, ssh) => rt.block_on(async {
+                                tokio::time::timeout(timeout, ssh.read(path)).await
+                            })??,
+                            Connection::Ftp(ftp) => {
+                                let mut stream = ftp.retr_as_stream(path)?;
+                                let buf = http::bounded(&mut stream)?;
+                                ftp.finalize_retr_stream(stream)?;
+                                buf
+                            }
+                        })
+                    })();
+                    match read {
+                        Ok(bytes) => {
+                            if let Connection::Ssh(_, ssh) = &mut conn {
+                                ssh.last_read = std::time::Instant::now();
+                            }
+                            *guard = Some(conn);
+                            return Ok(bytes);
+                        }
+                        Err(e) if reused && disconnected(&conn, &e) => continue,
+                        Err(e) => return Err(e),
+                    }
                 }
-                let mut conn = guard.take().context("远程连接初始化失败")?;
-                let bytes = match &mut conn {
-                    Connection::Ssh(rt, ssh) => {
-                        rt.block_on(async { tokio::time::timeout(timeout, ssh.read(path)).await })??
-                    }
-                    Connection::Ftp(ftp) => {
-                        let mut stream = ftp.retr_as_stream(path)?;
-                        let buf = http::bounded(&mut stream)?;
-                        ftp.finalize_retr_stream(stream)?;
-                        buf
-                    }
-                };
-                *guard = Some(conn);
-                Ok(bytes)
             }
         }
+    }
+}
+
+fn disconnected(conn: &Connection, error: &anyhow::Error) -> bool {
+    use std::io::ErrorKind::*;
+    use suppaftp::{FtpError, Status};
+    if let Connection::Ssh(_, ssh) = conn {
+        return ssh.session.is_closed()
+            || matches!(
+                error.downcast_ref::<russh::Error>(),
+                Some(russh::Error::Disconnect)
+            );
+    }
+    match error.downcast_ref::<FtpError>() {
+        Some(FtpError::UnexpectedResponse(r)) => {
+            matches!(r.status, Status::NotAvailable | Status::Closing)
+        }
+        Some(FtpError::ConnectionError(e)) => matches!(
+            e.kind(),
+            BrokenPipe | ConnectionReset | ConnectionAborted | UnexpectedEof | NotConnected
+        ),
+        Some(FtpError::BadResponse) => true,
+        _ => false,
     }
 }

@@ -12,7 +12,16 @@ from version import channel, docs_only, next_version, plan, stamp
 class VersionTests(unittest.TestCase):
     def test_docs(self):
         self.assertTrue(
-            docs_only(["README.md", "docs/a.md", "TESTING.md", "README.zh.md"])
+            docs_only(
+                [
+                    "README.md",
+                    "docs/a.md",
+                    "TESTING.md",
+                    "README.zh.md",
+                    ".github/ISSUE_TEMPLATE/bug.yml",
+                    ".github/pull_request_template.md",
+                ]
+            )
         )
         for f in [
             "src/main.rs",

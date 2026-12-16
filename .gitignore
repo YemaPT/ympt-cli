@@ -23,3 +23,8 @@ dist/
 /authkey.txt
 /secrets/
 /config.local.yaml
+
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+*.minisign.key

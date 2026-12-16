@@ -1,3 +1,4 @@
+mod bencode;
 mod bt;
 mod cli;
 mod config;
@@ -5,8 +6,10 @@ mod daemon;
 mod db;
 mod domain;
 mod engine;
+mod hook;
 mod http;
 mod init;
+mod links;
 mod source;
 mod upgrade;
 use anyhow::{Context, Result, ensure};
@@ -25,6 +28,18 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+static PROGRESS: AtomicBool = AtomicBool::new(false);
+fn progress(stage: &str, done: usize, total: usize) {
+    if PROGRESS.load(Ordering::Relaxed)
+        && (done == total || done == 0 || done.is_multiple_of((total / 100).max(1)))
+    {
+        eprint!("\r\x1b[2K{stage} {done}/{total}");
+        if done == total {
+            eprintln!()
+        }
+    }
+}
 
 static STOP: LazyLock<Arc<AtomicBool>> = LazyLock::new(|| Arc::new(AtomicBool::new(false)));
 
@@ -99,6 +114,9 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
     Ok(())
 }
 fn log(kind: &str, msg: &str) {
+    log_record(kind, msg, None)
+}
+fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     let Ok(mut guard) = LOGGER.lock() else { return };
     let Some(l) = guard.as_mut() else {
         eprintln!("{msg}");
@@ -110,7 +128,12 @@ fn log(kind: &str, msg: &str) {
     let now = chrono::Local::now();
     let msg = msg.replace('\x1b', "");
     let line = if l.json {
-        json!({"time":now.to_rfc3339(),"level":kind,"message":msg}).to_string()
+        let mut record = json!({"time":now.to_rfc3339(),"level":kind,"message":msg});
+        if let Some((name, loc)) = field {
+            record["config_path"] = json!(name);
+            record["location"] = json!(loc);
+        }
+        record.to_string()
     } else {
         format!("[{kind}] {msg}")
     };
@@ -158,26 +181,34 @@ fn diagnose(e: &anyhow::Error) {
         .and_then(|g| g.as_ref().map(|l| l.config.clone()))
         .unwrap_or_default();
     let full = format!("{e:#}");
-    let source = fs::read_to_string(&path).unwrap_or_default();
-    let loc = [
-        "auth_key",
-        "password",
-        "path_mappings",
-        "expected_user_id",
-        "timeout",
-    ]
-    .into_iter()
-    .filter(|k| full.contains(k))
-    .map(|k| location(&source, k, &full))
-    .collect::<Vec<_>>()
-    .join(" ");
-    log(
+    let err = e.downcast_ref::<ConfigError>();
+    let field = err.map(|x| x.path.as_str()).or_else(|| {
+        e.is::<http::WrongAccount>()
+            .then_some("yemapt.expected_user_id")
+    });
+    let loc = if let Some(err) = err
+        && !err.position.is_empty()
+    {
+        err.position.clone()
+    } else if let Some(field) = field {
+        let src = fs::read_to_string(&path).unwrap_or_default();
+        location(
+            &src,
+            field.rsplit('.').next().unwrap_or(field),
+            field,
+            false,
+        )
+    } else {
+        String::new()
+    };
+    log_record(
         "error",
         &format!(
             "[1/2] 问题原因与修改建议\n{}，请核对 {} {loc}\n[2/2] 错误技术细节\n{full}",
             e.to_string().lines().next().unwrap_or("运行失败"),
             path.display()
         ),
+        field.map(|x| (x, loc.as_str())),
     );
 }
 fn lock(path: &Path) -> Result<File> {
@@ -205,16 +236,21 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
         return Ok(());
     }
     if let (Some(items), Some(s)) = (v["items"].as_array(), v.get("summary")) {
-        writeln!(out, "客户端\t状态\tTorrent ID\tUID\t布局\t结果\t名称")?;
+        use unicode_width::UnicodeWidthStr;
+        let mut rows = vec![
+            [
+                "客户端",
+                "状态",
+                "Torrent ID",
+                "UID",
+                "布局",
+                "结果",
+                "名称",
+            ]
+            .map(String::from),
+        ];
         for item in items {
-            let field = |k: &str| match &item[k] {
-                Value::Null => "-".into(),
-                Value::String(s) => s.replace(['\n', '\r', '\t', '\x1b'], " "),
-                x => x.to_string(),
-            };
-            writeln!(
-                out,
-                "{}",
+            rows.push(
                 [
                     "client",
                     "status",
@@ -222,11 +258,53 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                     "uid",
                     "layout",
                     "result",
-                    "name"
+                    "name",
                 ]
-                .map(field)
-                .join("\t")
-            )?;
+                .map(|k| match &item[k] {
+                    Value::Null => "-".into(),
+                    Value::String(s) => s.replace(char::is_control, " "),
+                    x => x.to_string(),
+                }),
+            );
+        }
+        let widths: [usize; 7] =
+            std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24));
+        let tty = std::io::stdout().is_terminal();
+        let columns = std::env::var("COLUMNS")
+            .ok()
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(120);
+        let name_width = columns
+            .saturating_sub(widths[..6].iter().sum::<usize>() + 12)
+            .max(8);
+        for row in rows {
+            if !tty {
+                writeln!(out, "{}", row.join("\t"))?;
+                continue;
+            }
+            for (i, mut field) in row.into_iter().enumerate() {
+                let w = if i == 6 { name_width } else { widths[i] };
+                if field.width() > w {
+                    let mut short = String::new();
+                    for ch in field.chars() {
+                        short.push(ch);
+                        if short.width() >= w {
+                            short.pop();
+                            break;
+                        }
+                    }
+                    field = short + "…";
+                }
+                if i == 6 {
+                    writeln!(out, "{field}")?
+                } else {
+                    write!(
+                        out,
+                        "{field}{}",
+                        " ".repeat(w.saturating_sub(field.width()) + 2)
+                    )?
+                }
+            }
         }
         writeln!(
             out,
@@ -252,6 +330,33 @@ fn check_storage(home: &Path, c: &Config) -> Result<()> {
     Ok(())
 }
 fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
+    use clap::CommandFactory;
+    if matches!(cli.command, Command::Completions { .. } | Command::Man) {
+        let mut bytes = Vec::new();
+        let format = if let Command::Completions { shell } = cli.command {
+            clap_complete::generate(shell, &mut Cli::command(), "ympt", &mut bytes);
+            shell.to_string()
+        } else {
+            clap_mangen::Man::new(Cli::command()).render(&mut bytes)?;
+            "man".to_owned()
+        };
+        if cli.json {
+            print_value(
+                cli,
+                &json!({"format":format,"content":String::from_utf8(bytes)?}),
+            )?;
+        } else if !cli.quiet {
+            std::io::stdout().write_all(&bytes)?;
+        }
+        return Ok(());
+    }
+    PROGRESS.store(
+        !cli.json
+            && !cli.quiet
+            && std::io::stderr().is_terminal()
+            && matches!(&cli.command,Command::Seed(a) if a.output!="json"),
+        Ordering::Relaxed,
+    );
     let home = cli.home.clone().unwrap_or_else(|| home().join(".ympt"));
     let path = cli
         .config

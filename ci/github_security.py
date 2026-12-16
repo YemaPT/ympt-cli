@@ -7,8 +7,7 @@ import subprocess
 from pathlib import Path
 
 REPO = "repos/YemaPT/ympt-cli"
-ENV = "environments/live-test"
-POLICIES = ENV + "/deployment-branch-policies"
+ENVIRONMENTS = ("live-test", "release-signing")
 BRANCHES = {"protected_branches": False, "custom_branch_policies": True}
 ACTIONS = {
     "actions/permissions/workflow": {
@@ -79,23 +78,25 @@ def check(apply=False):
             else:
                 missing.append(path)
     environments = api("environments?per_page=100")
-    if not any(e["name"] == "live-test" for e in environments["environments"]):
-        if environments["total_count"] > 100:
-            raise SystemExit("Too many environments to initialize automatically.")
-        if apply:
-            api(ENV, "PUT", {"deployment_branch_policy": BRANCHES})
-            api(POLICIES, "POST", {"name": "main", "type": "branch"})
+    for name in ENVIRONMENTS:
+        path = "environments/" + name
+        policy = path + "/deployment-branch-policies"
+        if not any(e["name"] == name for e in environments["environments"]):
+            if environments["total_count"] > 100:
+                raise SystemExit("Too many environments to initialize automatically.")
+            if apply:
+                api(path, "PUT", {"deployment_branch_policy": BRANCHES})
+                api(policy, "POST", {"name": "main", "type": "branch"})
+            else:
+                missing.append(path)
+        elif not includes(api(path).get("deployment_branch_policy"), BRANCHES):
+            missing.append(f"Restrict existing {name} to selected branches and tags")
         else:
-            missing.append(ENV)
-    else:
-        if not includes(api(ENV).get("deployment_branch_policy"), BRANCHES):
-            missing.append("Restrict existing live-test to selected branches and tags")
-        else:
-            policies = api(POLICIES)
+            policies = api(policy)
             if policies["total_count"] != 1 or not includes(
                 policies["branch_policies"][0], {"type": "branch", "name": "main"}
             ):
-                missing.append("Restrict existing live-test to the main branch only")
+                missing.append(f"Restrict existing {name} to the main branch only")
     if api("codeowners/errors")["errors"]:
         missing.append("Fix CODEOWNERS on main")
     sets = api("rulesets?per_page=100")

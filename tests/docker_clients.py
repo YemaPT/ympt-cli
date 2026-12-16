@@ -34,6 +34,7 @@ class Clients(DockerHarness):
         self.port = port()
         self.client = {"type": name, "id": name}
         self.cfg["clients"] = [self.client]
+        self.configure_links(self.saved)
 
     def launch(self, *args):
         if self.host_bt:
@@ -149,8 +150,10 @@ class Clients(DockerHarness):
         rpc("torrents/recheck", {"hashes": it.TARGET})
         self.until(lambda: tasks()[it.TARGET]["state"] in ["pausedUP", "stoppedUP"])
         self.assertEqual(set(tasks()), {it.H, it.TARGET})
-        for t in tasks().values():
-            self.assertEqual(t["save_path"].rstrip("/"), self.saved)
+        for h, t in tasks().items():
+            self.assertEqual(
+                t["save_path"].rstrip("/"), self.expected_dir(self.saved, h)
+            )
             self.assertEqual(t["progress"], 1)
             self.assertEqual(t["downloaded"], 0)
         self.verify()
@@ -227,8 +230,10 @@ class Clients(DockerHarness):
             )
         )
         self.assertEqual(set(tasks()), {it.H, it.TARGET})
-        for t in tasks().values():
-            self.assertEqual(t["save_path"].rstrip("/"), self.saved)
+        for h, t in tasks().items():
+            self.assertEqual(
+                t["save_path"].rstrip("/"), self.expected_dir(self.saved, h)
+            )
             self.assertEqual(t["progress"], 100)
             self.assertEqual(t["total_done"], len(it.PAYLOAD))
         self.verify()
@@ -286,7 +291,10 @@ class Clients(DockerHarness):
         )
         self.assertEqual(hashes(), {it.H, it.TARGET})
         for h in hashes():
-            self.assertEqual(rpc("d.directory", h.upper()).rstrip("/"), self.saved)
+            self.assertEqual(
+                rpc("d.directory", h.upper()).rstrip("/"),
+                self.expected_dir(self.saved, h),
+            )
             self.assertEqual(rpc("d.left_bytes", h.upper()), 0)
             rpc("d.save_full_session", h.upper())
         self.verify()

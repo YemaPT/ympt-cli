@@ -1,0 +1,28 @@
+name: 故障报告
+description: 使用脱敏信息复现 CLI、下载器或容器问题
+body:
+  - type: markdown
+    attributes:
+      value: "安全问题请按 SECURITY.md 私下报告。不要上传种子、截图中的凭据、原始日志或完整配置。"
+  - type: input
+    id: versions
+    attributes:
+      label: ympt 版本、操作系统、下载器和版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现命令、预期行为和实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: 部署方式和最小配置
+      description: 仅摘取 ympt config 的相关字段，手工替换账号、域名、路径、令牌和内网地址。禁止使用 --reveal。
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 退出码及两段式错误
+      description: 删除文件名、用户名、绝对路径、Tracker、Webhook、Cookie 和凭据后再粘贴。

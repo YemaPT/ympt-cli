@@ -15,18 +15,105 @@ fn wait() {
     thread::sleep(Duration::from_millis(500))
 }
 fn notify(c: &Config, summary: &Value) -> Result<()> {
-    if let Some(url) = &c.daemon.webhook {
-        let http = http::builder(c.yemapt.timeout.duration()).build()?;
-        http::send(http.post(url).json(summary))?;
+    let d = &c.daemon;
+    let Some(url) = &d.webhook else { return Ok(()) };
+    let changed = summary["added"] != 0 || summary["taken_over"] != 0;
+    let failed = summary["failed"] != 0;
+    if !match d.notify_on {
+        NotifyOn::Always => true,
+        NotifyOn::Changes => changed || failed,
+        NotifyOn::Failure => failed,
+        NotifyOn::Success => changed && !failed,
+    } {
+        return Ok(());
+    }
+    let text = format!(
+        "ympt 扫描 {}，新增 {}，接管 {}，失败 {}",
+        summary["scanned"], summary["added"], summary["taken_over"], summary["failed"]
+    );
+    let payload = match d.notify_format {
+        NotifyFormat::Json => summary.clone(),
+        NotifyFormat::Telegram => json!({"chat_id":d.chat_id,"text":text}),
+        NotifyFormat::Bark => json!({"title":"ympt","body":text}),
+        NotifyFormat::Wechat | NotifyFormat::Dingtalk => {
+            json!({"msgtype":"text","text":{"content":text}})
+        }
+        NotifyFormat::Feishu => json!({"msg_type":"text","content":{"text":text}}),
+        NotifyFormat::Discord => json!({"content":text}),
+    };
+    // A notification URL, response body and even headers may contain credentials.
+    let http = http::builder(c.yemapt.timeout.duration()).build()?;
+    let response = http
+        .post(url)
+        .json(&payload)
+        .send()
+        .map_err(|e| e.without_url())?;
+    ensure!(response.status().is_success(), "通知失败");
+    if !matches!(
+        d.notify_format,
+        NotifyFormat::Json | NotifyFormat::Discord | NotifyFormat::Bark
+    ) {
+        let v: Value = serde_json::from_slice(&http::bounded(response)?)?;
+        ensure!(
+            v["ok"] != false
+                && ["errcode", "code", "StatusCode"]
+                    .iter()
+                    .all(|k| v[*k].as_i64().is_none_or(|n| n == 0)),
+            "通知平台拒绝"
+        );
     }
     Ok(())
 }
-fn validate(src: &str, home: &Path) -> Result<Config> {
+
+fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+struct Watch {
+    stamp: Option<(std::time::SystemTime, u64)>,
+    checked: Instant,
+}
+impl Watch {
+    fn read(&mut self, path: &Path, last: &str, force: bool) -> Option<String> {
+        let current = stamp(path);
+        if !force && self.stamp == current && self.checked.elapsed() < Duration::from_secs(60) {
+            return None;
+        }
+        if !force {
+            thread::sleep(Duration::from_millis(200));
+            if stamp(path) != current {
+                return None;
+            }
+        }
+        let Ok(text) = fs::read_to_string(path) else {
+            return None;
+        };
+        if text.trim().is_empty() || stamp(path) != current {
+            return None;
+        }
+        self.stamp = current;
+        self.checked = Instant::now();
+        (force || text != last).then_some(text)
+    }
+}
+
+fn validate(
+    src: &str,
+    home: &Path,
+    previous: Option<&std::net::TcpListener>,
+) -> Result<(Config, Option<std::net::TcpListener>)> {
     let cfg = Config::parse(src)?;
     cfg.require(&[])?;
     check_storage(home, &cfg)?;
     Sessions::open(&cfg, &[], true)?.check()?;
-    Ok(cfg)
+    let listener = match cfg.daemon.listen {
+        None => None,
+        Some(addr) => Some(match previous {
+            Some(socket) if socket.local_addr()? == addr => socket.try_clone()?,
+            _ => std::net::TcpListener::bind(addr).context("daemon.listen 监听失败")?,
+        }),
+    };
+    Ok((cfg, listener))
 }
 pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> Result<()> {
     let marker = home.join("healthy");
@@ -39,6 +126,10 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
     if !path.exists() {
         init::save(path, init::TEMPLATE, false)?
     }
+    let mut watch = Watch {
+        stamp: stamp(path),
+        checked: Instant::now(),
+    };
     let mut last = fs::read_to_string(path)?;
     let initial = Config::parse(&last).or_else(|_| Config::parse(""))?;
     configure(cli, home, path, Some(&initial))?;
@@ -51,10 +142,10 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
     let mut first = true;
     let mut pending = None;
     'outer: while !STOP.load(Ordering::Relaxed) {
-        let cfg = if let Some(cfg) = pending.take() {
+        let (cfg, listener) = if let Some(cfg) = pending.take() {
             cfg
         } else {
-            match validate(&last, home) {
+            match validate(&last, home, None) {
                 Ok(cfg) => cfg,
                 Err(e) => {
                     diagnose(&e);
@@ -64,9 +155,7 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                     {
                         wait();
                         let force = reload.swap(false, Ordering::Relaxed);
-                        if let Ok(new) = fs::read_to_string(path)
-                            && (new != last || force)
-                        {
+                        if let Some(new) = watch.read(path, &last, force) {
                             last = new;
                             break;
                         }
@@ -90,6 +179,7 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                 continue;
             }
         };
+        let hooks = crate::hook::Hooks::open(&cfg.daemon, listener.as_ref())?;
         fs::write(&marker, pid.to_string_lossy().as_bytes())?;
         log("info", "配置验证通过，开始调度");
         let task = &cfg.daemon.tasks.seed;
@@ -100,32 +190,83 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                 delay(task)
             };
         first = false;
+        let mut queued = Vec::new();
         while !STOP.load(Ordering::Relaxed) {
-            if task.enabled && Instant::now() >= due {
-                let run = (|| -> Result<()> {
-                    let _lock = lock(&home.join("seed.lock"))?;
-                    let args = SeedArgs {
-                        yes: true,
-                        mode: "all".into(),
-                        ..Default::default()
+            if queued.is_empty()
+                && let Some(h) = &hooks
+            {
+                queued = h.drain()
+            }
+            let full = task.enabled && Instant::now() >= due;
+            if full || !queued.is_empty() {
+                let run = (|| -> Result<bool> {
+                    let path = home.join("seed.lock");
+                    let _lock = match lock(&path) {
+                        Ok(l) => l,
+                        Err(e)
+                            if e.downcast_ref::<std::fs::TryLockError>().is_some_and(|x| {
+                                matches!(x, std::fs::TryLockError::WouldBlock)
+                            }) =>
+                        {
+                            return Ok(false);
+                        }
+                        Err(e) => return Err(e),
                     };
-                    let report = engine::run(&mut sessions, &cfg, &db, &args, "daemon")?;
-                    log("info", &format!("定时任务 {}", report["summary"]));
-                    if cli.json {
-                        print_value(cli, &report)?
+                    let mut triggered = std::mem::take(&mut queued);
+                    triggered.sort_unstable();
+                    triggered.dedup();
+                    // A targeted refresh bypasses negative cache without refreshing the whole library.
+                    let mut batches = Vec::new();
+                    if full {
+                        batches.push(("daemon", Vec::new()));
                     }
-                    notify(&cfg, &report["summary"])
+                    for batch in triggered.chunks(100) {
+                        batches.push(("event", batch.to_vec()));
+                    }
+                    for (trigger, hashes) in batches {
+                        let args = SeedArgs {
+                            yes: true,
+                            mode: if hashes.is_empty() {
+                                "all"
+                            } else {
+                                "cross-seed"
+                            }
+                            .into(),
+                            refresh: !hashes.is_empty(),
+                            info_hash: hashes,
+                            ..Default::default()
+                        };
+                        let report = engine::run(&mut sessions, &cfg, &db, &args, trigger)?;
+                        log("info", &format!("调度任务 {}", report["summary"]));
+                        if cli.json {
+                            print_value(cli, &report)?
+                        }
+                        if notify(&cfg, &report["summary"]).is_err() {
+                            log("warn", "通知发送失败，请检查通知地址和权限")
+                        }
+                    }
+                    Ok(true)
                 })();
+                let busy = matches!(run, Ok(false));
                 if let Err(e) = run {
-                    diagnose(&e)
+                    diagnose(&e);
+                    if notify(
+                        &cfg,
+                        &json!({"scanned":0,"added":0,"taken_over":0,"failed":1}),
+                    )
+                    .is_err()
+                    {
+                        log("warn", "失败通知发送失败")
+                    }
                 }
-                due = Instant::now() + delay(task);
+                if full && !busy {
+                    due = Instant::now() + delay(task);
+                }
             }
             wait();
-            let new = fs::read_to_string(path).unwrap_or_default();
-            if reload.swap(false, Ordering::Relaxed) || new != last {
+            if let Some(new) = watch.read(path, &last, reload.swap(false, Ordering::Relaxed)) {
                 last = new;
-                match validate(&last, home) {
+                match validate(&last, home, listener.as_ref()) {
                     Ok(candidate) => {
                         pending = Some(candidate);
                         continue 'outer;

@@ -34,10 +34,10 @@ impl<'a> Sessions<'a> {
             .iter()
             .filter(|c| c.enabled && (ids.is_empty() || ids.contains(&c.id)))
         {
-            match Bt::connect(client).with_context(|| {
-                format!(
-                    "clients[{}] 登录失败，请检查 url、username、password",
-                    client.id
+            match Bt::connect(client, &c.yemapt.tracker_domains).with_context(|| {
+                ConfigError::field(
+                    format!("clients[{}].password", client.id),
+                    "登录失败，请检查 url、username、password",
                 )
             }) {
                 Ok(b) => clients.push(b),
@@ -63,8 +63,19 @@ impl<'a> Sessions<'a> {
             b.preferences()?;
             let tasks = b.list(&[])?;
             let mut sampled = 0;
-            for t in tasks.iter().filter(|x| x.complete).take(3) {
-                hashes.insert(b.pieces(t)?);
+            for t in tasks.iter().filter(|x| x.complete) {
+                if sampled == 3 {
+                    break;
+                }
+                if v2_hash(&t.hash) {
+                    continue;
+                }
+                match b.pieces(t) {
+                    Err(e) if e.is::<UnsupportedV2>() => continue,
+                    p => {
+                        hashes.insert(p?);
+                    }
+                }
                 b.trackers(t)?;
                 b.layout(t)?;
                 sampled += 1
@@ -163,6 +174,10 @@ fn scan(
     r.scanned += tasks.len();
     let read_batch = db.conn.unchecked_transaction()?;
     for mut t in tasks {
+        if v2_hash(&t.hash) {
+            r.row(&c.id, &t, "unsupported_v2");
+            continue;
+        }
         if !t.complete && f.only_completed {
             r.row(&c.id, &t, "incomplete");
             if let Some(p) = db.local(&t.hash)? {
@@ -176,6 +191,7 @@ fn scan(
         } else if args.tracker.is_none()
             && f.include_trackers.is_empty()
             && f.exclude_trackers.is_empty()
+            && bt.domains.is_empty()
         {
             db.trackers(&c.id, &t.hash)?
         } else {
@@ -189,17 +205,29 @@ fn scan(
         }
     }
     read_batch.commit()?;
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    if !pending.is_empty() {
+        crate::progress("读取分片", 0, pending.len());
+    }
     let results = parallel(&pending, c.torrent_source.pool_size, |(t, ph, trackers)| {
         ensure!(!STOP.load(Ordering::Relaxed), "收到停止信号");
-        let p = match ph {
-            Some(x) => x.clone(),
-            None => bt.pieces(t)?,
-        };
-        let urls = match trackers {
-            Some(x) => x.clone(),
-            None => bt.trackers(t)?,
-        };
-        Ok((p, urls))
+        let result = (|| {
+            let p = match ph {
+                Some(x) => x.clone(),
+                None => bt.pieces(t)?,
+            };
+            let urls = match trackers {
+                Some(x) => x.clone(),
+                None => bt.trackers(t)?,
+            };
+            Ok((p, urls))
+        })();
+        crate::progress(
+            "读取分片",
+            count.fetch_add(1, Ordering::Relaxed) + 1,
+            pending.len(),
+        );
+        result
     });
     ensure!(!STOP.load(Ordering::Relaxed), "收到停止信号");
     let tx = db.conn.unchecked_transaction()?;
@@ -209,11 +237,14 @@ fn scan(
                 if ph.is_none() {
                     db.put_local(&t.hash, &p, t.size, t.files.len())?
                 }
-                if trackers.is_none() {
-                    db.put_trackers(&c.id, &t.hash, &urls)?
+                if trackers.is_none() && bt.domains.is_empty() {
+                    db.put_trackers(&c.id, &t.hash, &urls, bt.domains)?
                 }
                 t.trackers = urls;
                 groups.entry(p).or_default().push(t)
+            }
+            Err(e) if e.is::<UnsupportedV2>() => {
+                r.row(&c.id, &t, "unsupported_v2");
             }
             Err(e) => {
                 r.row(&c.id, &t, "failed");
@@ -245,7 +276,7 @@ fn scan(
         for batch in hashes.chunks(100) {
             for mut task in bt.list(batch)? {
                 task.trackers = bt.trackers(&task)?;
-                if task.trackers.iter().any(|u| is_site(u))
+                if task.trackers.iter().any(|u| is_site(u, bt.domains))
                     && let Some(tasks) = related.get(&task.hash).and_then(|p| groups.get_mut(p))
                 {
                     tasks.push(task);
@@ -258,12 +289,17 @@ fn scan(
         .map(|(pieces, tasks)| Group { idx, pieces, tasks })
         .collect())
 }
-fn ownership(tasks: &[Task], uid: u64, p: &Policy) -> (&'static str, Option<usize>, Option<u64>) {
+fn ownership(
+    tasks: &[Task],
+    uid: u64,
+    p: &Policy,
+    domains: &[String],
+) -> (&'static str, Option<usize>, Option<u64>) {
     let mut foreign = None;
     let mut blocked = None;
     for (idx, t) in tasks.iter().enumerate() {
-        for url in t.trackers.iter().filter(|u| is_site(u)) {
-            let Some((user, _)) = owner(url) else {
+        for url in t.trackers.iter().filter(|u| is_site(u, domains)) {
+            let Some((user, _)) = owner(url, domains) else {
                 blocked = Some((idx, None));
                 continue;
             };
@@ -361,7 +397,7 @@ fn plan(
         let Some(first) = group.tasks.iter().find(|x| x.complete && selected(x)) else {
             continue;
         };
-        let (mut status, index, user) = ownership(&group.tasks, uid, p);
+        let (mut status, index, user) = ownership(&group.tasks, uid, p, bt.domains);
         let t = index.map(|i| &group.tasks[i]).unwrap_or(first);
         if !t.complete {
             if !args.info_hash.is_empty() && !args.info_hash.contains(&t.hash) {
@@ -413,13 +449,23 @@ fn plan(
                 if source != files {
                     row["layout"] = json!("mismatch");
                     row["policy"] = json!(p.layout_mismatch_policy);
-                    if p.layout_mismatch_policy == Mismatch::Skip {
+                    if !takeover && let Some(dir) = &p.link_dir {
+                        row["policy"] = json!("hardlink");
+                        row["link_dir"] = json!(dir);
+                        if !crate::links::compatible(&source, &files) {
+                            row["actionable"] = json!(false);
+                            continue;
+                        }
+                    } else if p.layout_mismatch_policy == Mismatch::Skip {
                         row["actionable"] = json!(false);
                         continue;
                     }
                 } else {
                     row["layout"] = json!("matched")
                 }
+            } else if !takeover && let Some(dir) = &p.link_dir {
+                row["link_dir"] = json!(dir);
+                row["link_validation"] = json!("pending");
             }
         }
         let count = limits.entry(group.idx).or_insert(0usize);
@@ -498,11 +544,15 @@ fn execute(
     r: &mut Report,
 ) -> Result<()> {
     let mut last = None::<Instant>;
+    let mut done = 0;
     for chunk in jobs.chunks(c.yemapt.download_concurrency) {
         if STOP.load(Ordering::Relaxed) {
             break;
         }
+        crate::progress("下载目标种子", done, jobs.len());
         let downloads = parallel(chunk, chunk.len(), |j| s.api.download(j.id, uid, &j.pieces));
+        done += chunk.len();
+        crate::progress("下载目标种子", done, jobs.len());
         for (j, result) in chunk.iter().zip(downloads) {
             if STOP.load(Ordering::Relaxed) {
                 return Ok(());
@@ -588,7 +638,7 @@ pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str
     let mut active = 0;
     for (i, bt) in s.clients.iter_mut().enumerate() {
         let result = bt.list(&args.info_hash).or_else(|e| {
-            if trigger == "daemon" {
+            if matches!(trigger, "daemon" | "event") {
                 bt.login()?;
                 bt.list(&args.info_hash)
             } else {

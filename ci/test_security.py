@@ -38,13 +38,12 @@ class Policy(unittest.TestCase):
         if path == "rulesets":
             self.state["rulesets?per_page=100"] = [{"id": 42, "name": data["name"]}]
             self.state["rulesets/42"] = data
-        elif path == protection.ENV:
-            self.state["environments?per_page=100"] = {
-                "total_count": 1,
-                "environments": [{"name": "live-test"}],
-            }
+        elif path.startswith("environments/") and path.count("/") == 1:
+            state = self.state["environments?per_page=100"]
+            state["total_count"] += 1
+            state["environments"].append({"name": path.split("/")[1]})
             self.state[path] = data
-        elif path == protection.POLICIES:
+        elif path.endswith("/deployment-branch-policies"):
             self.state[path] = {"total_count": 1, "branch_policies": [data]}
         else:
             self.state[path] = data
@@ -57,7 +56,9 @@ class Policy(unittest.TestCase):
         self.writes.clear()
         protection.check(True)
         self.assertFalse(self.writes)
-        self.state[protection.POLICIES]["total_count"] = 2
+        self.state["environments/release-signing/deployment-branch-policies"][
+            "total_count"
+        ] = 2
         self.assertTrue(protection.check(True))
         self.assertFalse(self.writes)
 
@@ -87,6 +88,18 @@ class Workflow(unittest.TestCase):
                     ).returncode,
                     0,
                 )
+
+    def test_signing(self):
+        release = Path(".github/workflows/release.yml").read_text()
+        before, publish = release.split("  publish:\n")
+        self.assertNotIn("secrets.YMPT_MINISIGN_PRIVATE_KEY", before)
+        self.assertIn(
+            "github.ref == 'refs/heads/main' && 'release-signing' || 'preview'", publish
+        )
+        self.assertIn(
+            "github.ref == 'refs/heads/main' && github.ref_protected && secrets.YMPT_MINISIGN_PRIVATE_KEY",
+            publish,
+        )
 
     def test_live(self):
         release = Path(".github/workflows/release.yml").read_text()
