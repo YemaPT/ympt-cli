@@ -9,3 +9,17 @@ dist/
 
 .venv/
 .ruff_cache/
+
+# Local credentials and private tracker metadata
+.env.*
+!.env.example
+*.torrent
+*.log
+*.key
+*.pem
+*.p12
+*.pfx
+/authkey
+/authkey.txt
+/secrets/
+/config.local.yaml
