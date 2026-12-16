@@ -56,9 +56,9 @@ gh release upload "$tag" --clobber SHA256SUMS "${extra[@]}" "${files[@]}"
 mkdir -p image
 install -m755 ympt-x86_64-unknown-linux-musl image/amd64
 install -m755 ympt-aarch64-unknown-linux-musl image/arm64
-# Docker expands TARGETARCH in the generated Dockerfile.
+# Build timezone data natively. The target stages only copy prebuilt files.
 # shellcheck disable=SC2016
-sed -n '/^FROM alpine:.* AS runtime/,$p' ../Dockerfile | sed 's|COPY --from=build /ympt|ARG TARGETARCH\nCOPY ${TARGETARCH}|' > image/Dockerfile
+sed -n '/^FROM alpine:.* AS runtime/,$p' ../Dockerfile | sed 's|^FROM alpine:|FROM --platform=$BUILDPLATFORM alpine:|; s|COPY --from=build /ympt|ARG TARGETARCH\nCOPY ${TARGETARCH}|' > image/Dockerfile
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 docker buildx create --driver docker-container --use
 docker buildx build --platform linux/amd64,linux/arm64 --push -t "$image:$VERSION" \

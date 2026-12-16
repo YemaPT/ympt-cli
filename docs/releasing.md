@@ -86,6 +86,6 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 1. 从可信环境离线生成独立 Minisign 密钥对。CLI 验证器使用 Ed25519。Minisign 2.x 用 `minisign -G -E -W`，旧版用 `minisign -G -W`，两者都生成无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
 2. 仓库变量 `YMPT_MINISIGN_PUBLIC_KEY` 放公钥文件第二行。Environment `release-signing` 仅允许受保护的 main 分支，Secret `YMPT_MINISIGN_PRIVATE_KEY` 放完整多行私钥。`ci/github_security.py` 会检查或初始化此环境及 live-test 的分支限制。preview 环境不存放任何密钥。建议对签名环境额外要求人工审核。
-3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本、平台文件及 `ympt-extras.tar.gz` 的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
+3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本、平台文件及 `ympt-extras.tar.gz` 的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。显式指定预览标签或跟踪 dev 时，安装脚本和 CLI 均直接从 GitHub HTTPS 获取 SHA256SUMS，校验后再安装。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
 4. 公钥需通过独立可信渠道分发。安装脚本支持环境变量 `YMPT_MINISIGN_PUBLIC_KEY`，签名模式依赖本机 minisign。CLI 有内置验证器，未内置公钥时可配置 `upgrade.public_key`。正式版签名验证失败不会退回无签名下载。`upgrade.proxy` 单独控制升级流量。镜像应支持 GitHub 的 latest/download 和 download/vX.Y.Z 路径。降级需显式 `--force`，切换预览渠道除外。
 5. 换钥前用旧钥签发过渡版本并在该版本编入新公钥。当前自动发布任务要求同一把公钥验签，需要为过渡版本单独审核构建和签名流程。密钥泄露时立即停发、撤销并通过独立渠道公布新公钥，提示用户手工重装。镜像仍可隐藏最新版本，首次安装请独立核对版本。

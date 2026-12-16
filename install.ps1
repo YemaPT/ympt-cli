@@ -24,7 +24,7 @@ function Get-YmptAsset([string]$Url,[string]$Destination) {
 }
 try {
     $sums = Join-Path $work 'SHA256SUMS'
-    if ($PublicKey) {
+    if ($PublicKey -and $Version -notmatch '-') {
         Get-YmptAsset "$Mirror$base/SHA256SUMS" $sums
         Get-YmptAsset "$Mirror$base/SHA256SUMS.minisig" "$sums.minisig"
         & minisign -Vm $sums -P $PublicKey

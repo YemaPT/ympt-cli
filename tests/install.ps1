@@ -3,7 +3,7 @@ $fixture = if ($env:YMPT_BIN) { $env:YMPT_BIN } else { (Resolve-Path 'target/deb
 $expectedHash = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
 $version = 'v' + (& $fixture --version).Split(' ')[1]
 $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
-$env:YMPT_MINISIGN_PUBLIC_KEY = ''
+$env:YMPT_MINISIGN_PUBLIC_KEY = if ($version -match '-') { 'unused-preview-key' } else { '' }
 function Invoke-WebRequest {
     param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec, [string]$OutFile)
     if ($TimeoutSec -le 0) { throw 'No timeout' }

@@ -32,6 +32,8 @@ trap 'rm -rf "$work"' EXIT
 fetch() {
     curl --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 -fsSL "$1" -o "$2"
 }
+# Explicit prereleases are distributed with GitHub-hosted checksums only.
+case "$tag" in *-*) unset YMPT_MINISIGN_PUBLIC_KEY ;; esac
 if [ -n "${YMPT_MINISIGN_PUBLIC_KEY:-}" ]; then
     fetch "$mirror$base/SHA256SUMS" "$work/SHA256SUMS"
     fetch "$mirror$base/SHA256SUMS.minisig" "$work/SHA256SUMS.minisig"

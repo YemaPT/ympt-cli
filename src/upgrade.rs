@@ -101,27 +101,30 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         .filter(|k| !k.is_empty())
         .or(cfg.public_key.as_deref());
     let mut verified = None;
-    let preview = channel.map_or(cfg.allow_prerelease, |c| c != "stable");
-    let rel = if let Some(key) = key
-        && !preview
-    {
-        let path = match &a.version {
-            Some(v) => format!("download/v{}", version(v)?),
-            None => "latest/download".to_owned(),
-        };
+    let requested = a.version.as_deref().map(version).transpose()?;
+    let preview = match &requested {
+        Some(v) => !v.pre.is_empty(),
+        None => channel.map_or(cfg.allow_prerelease, |c| c != "stable"),
+    };
+    let signed_manifest = |key: &str, path: &str| {
         let endpoint = format!("{prefix}https://github.com/{repo}/releases/{path}/SHA256SUMS");
         let bytes = http::send(client.get(&endpoint))?.body;
         let sig = http::send(client.get(format!("{endpoint}.minisig")))?.text();
-        let (tag, sums) = verify_manifest(key, &bytes, &sig)?;
-        if let Some(requested) = &a.version {
-            ensure!(version(requested)? == version(&tag)?, "签名版本与请求不符");
-        }
+        verify_manifest(key, &bytes, &sig)
+    };
+    let rel = if let Some(key) = key
+        && !preview
+    {
+        let path = requested.as_ref().map_or_else(
+            || "latest/download".to_owned(),
+            |v| format!("download/v{v}"),
+        );
+        let (tag, sums) = signed_manifest(key, &path)?;
         verified = Some(sums);
         json!({"tag_name":tag})
-    } else if let Some(tag) = &a.version {
-        version(tag)?;
-        http::send(client.get(format!("{base}/tags/{tag}")))?.json()?
-    } else if channel.map_or(cfg.allow_prerelease, |c| c != "stable") {
+    } else if let Some(v) = &requested {
+        http::send(client.get(format!("{base}/tags/v{v}")))?.json()?
+    } else if preview {
         let mut best: Option<(Version, Value)> = None;
         for page in 1..=10 {
             let releases =
@@ -145,6 +148,19 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     let tag = rel["tag_name"].as_str().context("缺少 tag_name")?;
     let latest = version(tag)?;
     ensure!(tag == format!("v{latest}"), "非法版本标签");
+    ensure!(
+        requested.as_ref().is_none_or(|v| v == &latest),
+        "发布标签与请求不符"
+    );
+    if let Some(key) = key
+        && latest.pre.is_empty()
+        && verified.is_none()
+    {
+        // Legacy allow_prerelease can resolve to a stable release.
+        let (signed, sums) = signed_manifest(key, &format!("download/{tag}"))?;
+        ensure!(signed == tag, "签名版本与请求不符");
+        verified = Some(sums);
+    }
     let current = version(env!("CARGO_PKG_VERSION"))?;
     let switching = a.channel.is_some()
         && !current.pre.is_empty()

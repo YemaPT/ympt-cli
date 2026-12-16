@@ -8,6 +8,11 @@ export YMPT_MIRROR=https://mirror.invalid/ YMPT_REPO=YemaPT/ympt-cli
 export fixture="${YMPT_BIN:-target/debug/ympt}"
 YMPT_VERSION="v$("$fixture" --version | cut -d " " -f2)"
 export YMPT_VERSION
+# Exercise a preview with the same public key environment as the release job.
+case "$YMPT_VERSION" in
+    *-*) export YMPT_MINISIGN_PUBLIC_KEY="$(tail -1 tests/minisign.pub)" ;;
+    *) unset YMPT_MINISIGN_PUBLIC_KEY ;;
+esac
 case "$(uname -m)" in
   x86_64|amd64) arch=x86_64 ;;
   aarch64|arm64) arch=aarch64 ;;
