@@ -3,12 +3,20 @@
 set -euo pipefail
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
-cp Dockerfile ci/publish.sh README*.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md TESTING.md "$root/"
+cp Dockerfile ci/publish.sh README*.md LICENSE CONTRIBUTING.md SECURITY.md TESTING.md "$root/"
 mkdir -p "$root/docs/public"
 cp docs/public/logo-128.png docs/public/terminal.svg "$root/docs/public/"
 mkdir "$root/ci"
 cp ci/{package,release_notes,version}.py "$root/ci/"
 cd "$root"
+# Keep simulated versions independent of the project's real release history.
+cat >CHANGELOG.md <<'NOTES'
+## 尚未发布
+Preview changes
+
+## [0.1.4]
+Stable changes
+NOTES
 mkdir bin dist
 export LOG="$root/log" PATH="$root/bin:$PATH"
 cat >bin/gh <<'STUB'
@@ -62,6 +70,8 @@ grep -Fxq 'ympt v0.1.4' dist/title
 grep -q 'first change' dist/notes.md
 grep -q 'commits/v0.1.4' dist/notes.md
 grep -q '版本亮点' dist/notes.md
+grep -Fxq 'Stable changes' dist/notes.md
+if grep -Fq 'Preview changes' dist/notes.md; then exit 1; fi
 python3 - <<'CHECK'
 import tarfile
 import zipfile
@@ -104,6 +114,8 @@ grep -q -- '--prerelease' log
 grep -Fxq "ympt v$VERSION (Preview: dev)" dist/title
 grep -q "compare/v0.1.0-dev.3.g9eba2a2...v$VERSION" dist/notes.md
 grep -q "next change" dist/notes.md
+grep -Fxq 'Preview changes' dist/notes.md
+if grep -Fq 'Stable changes' dist/notes.md; then exit 1; fi
 if grep -q 'first change' dist/notes.md; then exit 1; fi
 test "$(wc -l < dist/SHA256SUMS)" -eq 7
 if grep -q "dev.3 用户" dist/notes.md; then exit 1; fi
