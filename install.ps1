@@ -1,12 +1,25 @@
 [CmdletBinding()]
 param(
     [string]$Version = 'latest',
+    [switch]$NoModifyPath,
+    [switch]$AddToPath,
     [string]$InstallDir = (Join-Path $HOME '.local\bin'),
     [string]$Mirror = $env:YMPT_MIRROR,
     [string]$PublicKey = $env:YMPT_MINISIGN_PUBLIC_KEY,
     [ValidateSet('msvc','gnu')][string]$Toolchain = 'msvc'
 )
 $ErrorActionPreference = 'Stop'
+if ($AddToPath -and $NoModifyPath) { throw 'Choose only one PATH option' }
+$InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
+if ($InstallDir.Contains(';')) { throw 'InstallDir cannot contain a semicolon' }
+function Add-YmptPath([string]$Current, [string]$Directory) {
+    foreach ($item in ($Current -split ';')) {
+        $expanded = [Environment]::ExpandEnvironmentVariables($item.Trim().Trim('"'))
+        if ($expanded.TrimEnd('\') -ieq $Directory.TrimEnd('\')) { return $Current }
+    }
+    if (!$Current) { return $Directory }
+    return "$Directory;$Current"
+}
 # Read the native machine type even in an emulated x64 PowerShell process.
 $machine = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE
 $arch = switch ($machine) {
@@ -29,6 +42,7 @@ $null = New-Item -ItemType Directory -Path $work
 function Get-YmptAsset([string]$Url,[string]$Destination) {
     Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 180 -OutFile $Destination
 }
+$keepBackup = $false
 try {
     $sums = Join-Path $work 'SHA256SUMS'
     if ($PublicKey -and $Version -notmatch '-') {
@@ -63,9 +77,35 @@ try {
     if ($LASTEXITCODE -ne 0 -or $actual -notmatch '^ympt \d+\.\d+\.\d+(-[a-z0-9.-]+)?$') { throw 'Invalid executable' }
     if ($Version -ne 'latest' -and $actual -ne "ympt $($Version.Substring(1))") { throw 'Wrong executable version' }
     $target = Join-Path $InstallDir 'ympt.exe'
-    if (Test-Path -LiteralPath $target) { [IO.File]::Replace($exe,$target,(Join-Path $work "previous.exe")) }
-    else { [IO.File]::Move($exe,$target) }
+    if (Test-Path -LiteralPath $target) {
+        $backup = Join-Path $work "previous.exe"
+        try {
+            [IO.File]::Replace($exe, $target, $backup)
+        } catch {
+            if (Test-Path -LiteralPath $backup) {
+                try {
+                    if (!(Test-Path -LiteralPath $target)) { [IO.File]::Move($backup, $target) }
+                } catch {
+                    $keepBackup = $true
+                    throw "Restore the previous binary manually from $backup"
+                }
+            }
+            throw "Cannot replace $target. Stop ympt daemon, close other ympt processes and check write permissions."
+        }
+    } else { [IO.File]::Move($exe,$target) }
+    if (!$NoModifyPath -and ($AddToPath -or $InstallDir.TrimEnd('\') -ieq (Join-Path $HOME '.local\bin'))) {
+        $env:Path = Add-YmptPath $env:Path $InstallDir
+        try {
+            $current = [Environment]::GetEnvironmentVariable('Path','User')
+            $updated = Add-YmptPath $current $InstallDir
+            if ($current -cne $updated) {
+                [Environment]::SetEnvironmentVariable('Path', $updated, 'User')
+            }
+        } catch {
+            [Console]::Error.WriteLine("Could not persist user PATH. Add $InstallDir manually.")
+        }
+    }
     Write-Output "Installed $actual to $target"
 } finally {
-    Remove-Item -LiteralPath $work -Recurse -Force
+    if (!$keepBackup) { Remove-Item -LiteralPath $work -Recurse -Force }
 }

@@ -31,6 +31,16 @@ try {
     $params = @{ Version = $version; InstallDir = $dir; Mirror = 'https://mirror.invalid' }
     & ./install.ps1 @params
     & ./install.ps1 @params
+    . ./install.ps1 @params -NoModifyPath
+    if ((Add-YmptPath 'C:\one;C:\My Bin\' 'c:\my bin') -cne 'C:\one;C:\My Bin\') { throw 'Duplicate PATH' }
+    if ((Add-YmptPath 'C:\one' 'C:\two') -cne 'C:\two;C:\one') { throw 'Missing PATH' }
+    $locked = [IO.File]::Open((Join-Path $dir 'ympt.exe'), 'Open', 'Read', 'Read')
+    try {
+        & ./install.ps1 @params
+        throw 'Replaced locked executable'
+    } catch {
+        if ($_.Exception.Message -notmatch 'Stop ympt daemon') { throw }
+    } finally { $locked.Dispose() }
     if ($expectedArch -eq 'arm64') {
         try {
             & ./install.ps1 @params -Toolchain gnu

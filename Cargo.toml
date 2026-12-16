@@ -5,6 +5,8 @@ license = "GPL-3.0-only"
 edition = "2024"
 rust-version = "1.89"
 readme = "README.md"
+homepage = "https://yemapt.github.io/ympt-cli/"
+include = ["src/**", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
 keywords = ["bittorrent", "cli", "cross-seed"]
 categories = ["command-line-utilities"]
 description = "YemaPT 辅种与定时巡检"
@@ -59,3 +61,37 @@ panic = "abort"
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
+
+[package.metadata.binstall]
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-linux-x64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-linux-x64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-musl]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-linux-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-linux-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-macos-arm64.tar.gz"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-macos-x64.tar.gz"
+
+[package.metadata.binstall.overrides.aarch64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-windows-arm64-msvc.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-windows-x64-msvc.zip"
+pkg-fmt = "zip"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/ympt-windows-x64-gnu.zip"
+pkg-fmt = "zip"
