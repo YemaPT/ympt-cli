@@ -59,16 +59,25 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-for filename in Path("dist/assets").read_text().splitlines():
+expected = {
+    "ympt-linux-x64.tar.gz": "ympt-x86_64-unknown-linux-musl",
+    "ympt-linux-arm64.tar.gz": "ympt-aarch64-unknown-linux-musl",
+    "ympt-macos-x64.tar.gz": "ympt-x86_64-apple-darwin",
+    "ympt-macos-arm64.tar.gz": "ympt-aarch64-apple-darwin",
+    "ympt-windows-x64-msvc.zip": "ympt-x86_64-pc-windows-msvc.exe",
+    "ympt-windows-x64-gnu.zip": "ympt-x86_64-pc-windows-gnu.exe",
+}
+assert set(Path("dist/assets").read_text().splitlines()) == set(expected)
+for filename, binary in expected.items():
     path = Path("dist") / filename
     if path.suffix == ".zip":
         with zipfile.ZipFile(path) as z:
-            assert z.read("ympt.exe") == path.with_suffix(".exe").read_bytes()
+            assert z.read("ympt.exe") == (Path("dist") / binary).read_bytes()
             names = z.namelist()
     else:
         with tarfile.open(path) as tar:
             assert tar.getmember("ympt").mode == 0o755
-            assert tar.extractfile("ympt").read() == Path(str(path)[:-7]).read_bytes()
+            assert tar.extractfile("ympt").read() == (Path("dist") / binary).read_bytes()
             names = tar.getnames()
     assert {"LICENSE", "README.md", "completions/ympt.zsh", "man/man1/ympt.1"} <= set(names)
 CHECK
@@ -83,7 +92,8 @@ grep -Fxq "ympt v$VERSION (Preview: dev)" dist/title
 grep -q "compare/v0.1.0-dev.3.g9eba2a2...v$VERSION" dist/notes.md
 grep -q "next change" dist/notes.md
 if grep -q 'first change' dist/notes.md; then exit 1; fi
-test "$(wc -l < dist/SHA256SUMS)" -eq 12
+test "$(wc -l < dist/SHA256SUMS)" -eq 6
+grep -q "dev.3 用户" dist/notes.md
 git tag "v$VERSION"
 export GITHUB_RUN_NUMBER=43 VERSION="${VERSION/.42./.43.}"
 bash publish.sh

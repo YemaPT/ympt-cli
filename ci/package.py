@@ -15,7 +15,7 @@ for shell in ("bash", "zsh", "fish", "powershell"):
     SUPPORT[name] = DIST / "extras" / name
 
 
-def package(binary):
+def package(binary, asset):
     windows = binary.suffix == ".exe"
     files = {("ympt.exe" if windows else "ympt"): binary, **SUPPORT}
     if not all(src.is_file() and src.stat().st_size for src in files.values()):
@@ -23,12 +23,12 @@ def package(binary):
     if sum(src.stat().st_size for src in files.values()) + 65536 > 64 << 20:
         raise ValueError(f"Archive too large for self-update: {binary}")
     if windows:
-        path = binary.with_suffix(".zip")
+        path = DIST / f"ympt-{asset}.zip"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for name, src in files.items():
                 z.write(src, name)
     else:
-        path = binary.with_suffix(".tar.gz")
+        path = DIST / f"ympt-{asset}.tar.gz"
         with tarfile.open(path, "w:gz", format=tarfile.USTAR_FORMAT) as tar:
             for name, src in files.items():
                 info = tar.gettarinfo(str(src), name)
@@ -39,8 +39,13 @@ def package(binary):
 
 
 if __name__ == "__main__":
-    for system in ("unknown-linux-musl", "apple-darwin"):
-        for arch in ("x86_64", "aarch64"):
-            print(package(DIST / f"ympt-{arch}-{system}"))
+    for system, os_name in [("unknown-linux-musl", "linux"), ("apple-darwin", "macos")]:
+        for arch, cpu in [("x86_64", "x64"), ("aarch64", "arm64")]:
+            print(package(DIST / f"ympt-{arch}-{system}", f"{os_name}-{cpu}"))
     for toolchain in ("msvc", "gnu"):
-        print(package(DIST / f"ympt-x86_64-pc-windows-{toolchain}.exe"))
+        print(
+            package(
+                DIST / f"ympt-x86_64-pc-windows-{toolchain}.exe",
+                f"windows-x64-{toolchain}",
+            )
+        )

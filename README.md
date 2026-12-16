@@ -4,7 +4,7 @@ YemaPT 辅种命令行工具。扫描 qBittorrent、Transmission、Deluge 或 rT
 
 ## 快速开始
 
-安装脚本默认下载最新正式版。首个正式版发布前，请打开 [Releases](https://github.com/YemaPT/ympt-cli/releases)，按最新预览版说明指定完整标签安装，避免默认的 `latest` 地址返回 404。预览版从 GitHub HTTPS 获取校验和。旧版 `dev.3` 用户请先升级到同时提供裸程序和压缩包的过渡版，或按新版说明重新安装。
+安装脚本默认下载最新正式版。首个正式版发布前，请打开 [Releases](https://github.com/YemaPT/ympt-cli/releases)，按最新预览版说明指定完整标签安装，避免默认的 `latest` 地址返回 404。预览版从 GitHub HTTPS 获取校验和。旧版 `dev.3` 用户请按新版说明覆盖安装一次，此后可使用 `ympt upgrade`。
 
 Windows x64 默认使用 MSVC ZIP，也可传 `-Toolchain gnu` 选择 GNU ZIP。在可信的仓库副本中执行 `.\install.ps1`，默认安装到 `$HOME\.local\bin`。Linux 和 macOS 可使用 `sh install.sh`。首次安装建议从独立可信渠道确认公钥，设置 `YMPT_MINISIGN_PUBLIC_KEY` 并安装 minisign。安装脚本本身也需要从可信来源获取。
 

@@ -35,7 +35,7 @@ def highlights(text, version):
     return pending
 
 
-def notes(repo, version, channel, sha, previous, bridge):
+def notes(repo, version, channel, sha, previous):
     tag = "v" + version
     source = f"https://raw.githubusercontent.com/{repo}/{tag}"
     url = f"https://github.com/{repo}"
@@ -45,8 +45,8 @@ def notes(repo, version, channel, sha, previous, bridge):
 """
     if preview:
         body += "\n> 预览版供联调和尝鲜。通过 GitHub HTTPS 获取 `SHA256SUMS` 校验，不提供正式版签名。\n"
-    if bridge:
-        body += "\n本次额外保留裸程序，供旧版自动升级。手动下载请选择压缩包，仍在使用 dev.3 的用户请先升级到此版本。\n"
+    if previous == "v0.1.0-dev.3.g9eba2a2":
+        body += "\n> dev.3 用户请用下方安装脚本覆盖一次。旧版自动升级只识别旧文件名。\n"
     body += f"""
 ## 安装与升级
 
@@ -63,7 +63,7 @@ Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 {source}/install.ps1 -OutFile 
 .\\install.ps1 -Version {tag}
 ```
 
-**已安装 ympt** · 更新到此版本
+**已安装支持压缩包的 ympt** · 更新到此版本
 
 ```sh
 ympt upgrade --version {tag} -y
@@ -98,13 +98,8 @@ if __name__ == "__main__":
     if not VERSION.fullmatch(version):
         raise ValueError("Invalid version")
     previous = previous_tag(channel, sha, "v" + version)
-    # Only the immediate successor of the original raw-only dev release needs both formats.
-    bridge = channel == "dev" and previous == "v0.1.0-dev.3.g9eba2a2"
     title, body = notes(
-        os.environ["GITHUB_REPOSITORY"], version, channel, sha, previous, bridge
+        os.environ["GITHUB_REPOSITORY"], version, channel, sha, previous
     )
     Path("dist/title").write_text(title, encoding="utf-8")
     Path("dist/notes.md").write_text(body, encoding="utf-8")
-    if bridge:
-        for name in Path("dist/assets").read_text().splitlines():
-            print(name.removesuffix(".tar.gz").replace(".zip", ".exe"))

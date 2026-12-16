@@ -8,7 +8,7 @@ function Invoke-WebRequest {
     param([string]$Uri, [switch]$UseBasicParsing, [int]$TimeoutSec, [string]$OutFile)
     if ($TimeoutSec -le 0) { throw 'No timeout' }
     $base = "https://github.com/YemaPT/ympt-cli/releases/download/$version"
-    $name = "ympt-x86_64-pc-windows-$tool.zip"
+    $name = "ympt-windows-x64-$tool.zip"
     if ($Uri -eq "$base/SHA256SUMS") {
         Set-Content -LiteralPath $OutFile -Value "$expectedHash  $name" -Encoding ascii
     } elseif ($Uri -eq "https://mirror.invalid/$base/$name") {

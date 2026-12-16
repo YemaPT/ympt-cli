@@ -14,13 +14,13 @@ case "$YMPT_VERSION" in
     *) unset YMPT_MINISIGN_PUBLIC_KEY ;;
 esac
 case "$(uname -m)" in
-  x86_64|amd64) arch=x86_64 ;;
-  aarch64|arm64) arch=aarch64 ;;
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
   *) exit 1 ;;
 esac
 case "$(uname -s)" in
-  Linux) target=$arch-unknown-linux-musl ;;
-  Darwin) target=$arch-apple-darwin ;;
+  Linux) target=linux-$arch ;;
+  Darwin) target=macos-$arch ;;
   *) exit 1 ;;
 esac
 export asset="ympt-$target.tar.gz"

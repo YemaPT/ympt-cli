@@ -193,15 +193,22 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         "明确指定 --force 才可回退"
     );
     let origin = format!("https://github.com/{repo}/releases/download/{tag}");
-    let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
-    let name = format!("ympt-{}.{suffix}", env!("TARGET"));
+    let name = match env!("TARGET") {
+        "x86_64-unknown-linux-musl" | "x86_64-unknown-linux-gnu" => "ympt-linux-x64.tar.gz",
+        "aarch64-unknown-linux-musl" | "aarch64-unknown-linux-gnu" => "ympt-linux-arm64.tar.gz",
+        "x86_64-apple-darwin" => "ympt-macos-x64.tar.gz",
+        "aarch64-apple-darwin" => "ympt-macos-arm64.tar.gz",
+        "x86_64-pc-windows-msvc" => "ympt-windows-x64-msvc.zip",
+        "x86_64-pc-windows-gnu" => "ympt-windows-x64-gnu.zip",
+        _ => anyhow::bail!("当前平台没有对应的发布包"),
+    };
     // Keep the checksum independent of the download mirror.
     let sums = match verified {
         Some(s) => s,
         None => http::send(client.get(format!("{origin}/SHA256SUMS")))?.text(),
     };
     let bytes = http::send(client.get(format!("{prefix}{origin}/{name}")))?.body;
-    install_verified(&name, &sums, &bytes, &latest)?;
+    install_verified(name, &sums, &bytes, &latest)?;
     result["updated"] = json!(true);
     if fs::File::open(pid).is_ok_and(|f| f.try_lock().is_err()) {
         log("warn", "升级完成，请重启 ympt daemon")

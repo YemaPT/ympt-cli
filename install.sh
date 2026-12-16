@@ -6,13 +6,13 @@ dest=${YMPT_INSTALL_DIR:-"$HOME/.local/bin"}
 tag=${YMPT_VERSION:-latest}
 mirror=${YMPT_MIRROR:-}
 case "$(uname -m)" in
-    x86_64|amd64) arch=x86_64 ;;
-    arm64|aarch64) arch=aarch64 ;;
+    x86_64|amd64) arch=x64 ;;
+    arm64|aarch64) arch=arm64 ;;
     *) echo "不支持的架构" >&2; exit 1 ;;
 esac
 case "$(uname -s)" in
-    Linux) target=$arch-unknown-linux-musl ;;
-    Darwin) target=$arch-apple-darwin ;;
+    Linux) target=linux-$arch ;;
+    Darwin) target=macos-$arch ;;
     *) echo "请从 GitHub Releases 下载对应平台文件" >&2; exit 1 ;;
 esac
 case "$mirror" in

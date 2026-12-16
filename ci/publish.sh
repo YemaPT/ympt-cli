@@ -20,7 +20,7 @@ if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
   test "$(git rev-list -1 "$tag")" = "$GITHUB_SHA"
 fi
 python3 ci/package.py >dist/assets
-python3 ci/release_notes.py >>dist/assets
+python3 ci/release_notes.py
 cd dist
 mapfile -t files <assets
 metadata=(--title "$(cat title)" --notes-file notes.md)

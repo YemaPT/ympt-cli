@@ -15,7 +15,7 @@ if ($Mirror) {
 }
 $repo = 'https://github.com/YemaPT/ympt-cli/releases'
 $base = if ($Version -eq 'latest') { "$repo/latest/download" } else { "$repo/download/$Version" }
-$name = "ympt-x86_64-pc-windows-$Toolchain.zip"
+$name = "ympt-windows-x64-$Toolchain.zip"
 $null = New-Item -ItemType Directory -Force -Path $InstallDir
 $work = Join-Path $InstallDir ([guid]::NewGuid().ToString())
 $null = New-Item -ItemType Directory -Path $work
