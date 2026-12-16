@@ -89,6 +89,70 @@ class Workflow(unittest.TestCase):
                     0,
                 )
 
+    def test_ubuntu_packages(self):
+        # Exercise the real wrapper without privileges, downloads or a Linux host.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, script in {
+                "lsb_release": "echo noble",
+                "dpkg": 'echo "$ARCH"',
+                "sudo": """
+                    test "$1" = apt-get
+                    for arg in "$@"; do
+                        case "$arg" in
+                            Dir::Etc::sourcelist=*) cat "${arg#*=}" >"$TMPDIR/list" ;;
+                            update|install) echo "$arg" >>"$TMPDIR/calls"
+                                if [ "$arg" = "$FAIL" ]; then exit 100; fi ;;
+                        esac
+                    done
+                    echo "$*" >>"$TMPDIR/options"
+                """,
+            }.items():
+                stub = root / name
+                stub.write_text("#!/bin/sh\nset -eu\n" + textwrap.dedent(script))
+                stub.chmod(0o755)
+            for arch, fail in [
+                ("amd64", ""),
+                ("arm64", ""),
+                ("amd64", "update"),
+                ("arm64", "install"),
+            ]:
+                with self.subTest(arch=arch, fail=fail):
+                    calls = root / "calls"
+                    calls.write_text("")
+                    env = dict(
+                        os.environ,
+                        PATH=f"{tmp}:{os.environ['PATH']}",
+                        TMPDIR=tmp,
+                        ARCH=arch,
+                        FAIL=fail,
+                    )
+                    result = subprocess.run(
+                        ["sh", "ci/apt-install.sh", "musl-tools"], env=env, check=False
+                    )
+                    self.assertEqual(result.returncode, 100 if fail else 0)
+                    self.assertEqual(
+                        calls.read_text().splitlines(),
+                        ["update"] if fail == "update" else ["update", "install"],
+                    )
+                    sources = (root / "list").read_text().splitlines()
+                    hosts = {line.split()[2].split("/")[2] for line in sources}
+                    expected = (
+                        {"ports.ubuntu.com"}
+                        if arch == "arm64"
+                        else {"archive.ubuntu.com", "security.ubuntu.com"}
+                    )
+                    self.assertEqual(hosts, expected)
+                    self.assertTrue(all("signed-by=" in s for s in sources))
+            for line in (root / "options").read_text().splitlines():
+                for flag in (
+                    "Dir::Etc::sourceparts=-",
+                    "Acquire::Retries=3",
+                    "Acquire::https::Timeout=30",
+                    "APT::Update::Error-Mode=any",
+                ):
+                    self.assertIn(flag, line)
+
     def test_signing(self):
         release = Path(".github/workflows/release.yml").read_text()
         before, publish = release.split("  publish:\n")

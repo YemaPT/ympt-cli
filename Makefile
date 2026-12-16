@@ -4,6 +4,7 @@ export YMPT_BIN ?= target/debug/ympt
 
 .PHONY: test security remote docker fuzz-smoke
 test:
+	$(PYTHON) ci/test_preview_install.py
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked

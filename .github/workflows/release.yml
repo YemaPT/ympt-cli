@@ -103,7 +103,7 @@ jobs:
         with:
           python-version: '3.12'
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: sh ci/apt-install.sh musl-tools
       - name: Build and verify release binary
         shell: bash
         run: |
@@ -160,7 +160,7 @@ jobs:
           path: dist
           merge-multiple: true
       - if: github.ref == 'refs/heads/main' && vars.YMPT_MINISIGN_PUBLIC_KEY != ''
-        run: sudo apt-get update && sudo apt-get install -y minisign
+        run: sh ci/apt-install.sh minisign
       - env:
           YMPT_MINISIGN_PUBLIC_KEY: ${{ vars.YMPT_MINISIGN_PUBLIC_KEY }}
           YMPT_MINISIGN_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && github.ref_protected && secrets.YMPT_MINISIGN_PRIVATE_KEY || '' }}

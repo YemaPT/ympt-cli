@@ -36,6 +36,17 @@ jobs:
         with:
           python-version: "3.12"
       - run: rustup default stable
+      - run: python ci/test_version.py
+      - name: Check preview installer before Cargo build
+        run: python ci/test_preview_install.py
+      - name: Check release gates and simulate publishing
+        if: runner.os == 'Linux'
+        run: |
+          sh -n install.sh
+          python ci/test_security.py
+          sh ci/downloaders.sh minisign
+          command -v minisign
+          bash ci/test_publish.sh
       - run: rustup component add clippy rustfmt
       - if: runner.os == 'Linux'
         run: |
@@ -46,26 +57,19 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --locked
-      - run: python ci/test_version.py
       - if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/install.ps1
       - if: runner.os != 'Linux'
         run: python tests/integration.py -v
       - if: runner.os == 'Linux'
-        run: sh ci/downloaders.sh
-      - if: runner.os == 'Linux'
         run: |
           /usr/bin/python3 tests/integration.py -v
           /usr/bin/python3 tests/live_offline.py -v
-          python -m pip install asyncssh pyftpdlib pyopenssl pexpect
+          python -m pip install --retries 3 --timeout 30 asyncssh pyftpdlib pyopenssl pexpect
           python tests/remote.py -v
           python tests/interactive.py -v
-          sudo apt-get install -y minisign
-          sh -n install.sh
           sh tests/install.sh
-          python ci/test_security.py
-          bash ci/test_publish.sh
           python tests/benchmark.py
           docker compose config -q
   docker:
@@ -80,9 +84,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: sh ci/downloaders.sh
+      - run: sh ci/downloaders.sh musl-tools
       - run: |
-          sudo apt-get install -y musl-tools
           rustup default stable
           rustup target add x86_64-unknown-linux-musl
           cargo build --locked --target x86_64-unknown-linux-musl
