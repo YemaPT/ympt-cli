@@ -26,6 +26,28 @@ ympt_sh=$(curl -fsSL --max-time 60 https://raw.githubusercontent.com/YemaPT/ympt
 
 On Linux and macOS, the installer adds `~/.local/bin` to your shell startup files if needed. If prompted, run the displayed command or open a new terminal. Verify with `ympt --version`. For Docker use `ghcr.io/yemapt/ympt-cli:latest` on linux/amd64 or linux/arm64.
 
+<details>
+<summary>Try the dev preview (optional)</summary>
+
+For a fresh install, choose a dev build marked **Pre-release** in [Releases](https://github.com/YemaPT/ympt-cli/releases) and follow its installation instructions. Previews use SHA-256 checksums over GitHub HTTPS without a Minisign signature.
+
+If you already have ympt, check for a newer dev build first. Run the second command only if an update is available.
+
+```sh
+ympt upgrade --channel dev --check
+ympt upgrade --channel dev
+```
+
+For Docker, pull the preview image.
+
+```sh
+docker pull ghcr.io/yemapt/ympt-cli:dev
+```
+
+To return to stable, run `ympt upgrade --channel stable` or recreate the container with `:latest`.
+
+</details>
+
 ## First run
 
 Have your YemaPT API Auth Key and client credentials ready. Skip initialization if you already have a configuration.

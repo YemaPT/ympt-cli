@@ -48,6 +48,28 @@ Linux 和 macOS 安装脚本会按需将 `~/.local/bin` 加入 [Shell 启动文�
 docker pull ghcr.io/yemapt/ympt-cli:latest
 ```
 
+<details>
+<summary>试用 dev 预览版（可选）</summary>
+
+首次试用请在 [Releases](https://github.com/YemaPT/ympt-cli/releases) 选择标有 **Pre-release** 的 dev 版本，复制该页面的安装命令。预览版通过 GitHub HTTPS 校验 SHA-256，不提供 Minisign 签名。
+
+已有 ympt 时，先检查预览版是否比当前版本新。有更新时再执行第二条命令。
+
+```sh
+ympt upgrade --channel dev --check
+ympt upgrade --channel dev
+```
+
+Docker 用户可拉取预览镜像。
+
+```sh
+docker pull ghcr.io/yemapt/ympt-cli:dev
+```
+
+切回稳定版请运行 `ympt upgrade --channel stable`。容器用户请改回 `:latest` 并重建容器。
+
+</details>
+
 ## 第一次使用
 
 准备 YemaPT 个人中心的 API Auth Key、下载器登录信息和至少一个已完成的任务。首次使用时通过向导创建配置，已有配置请跳过第一条命令。
