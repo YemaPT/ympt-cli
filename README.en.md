@@ -1,3 +1,5 @@
+![ympt-cli](docs/public/logo-128.png)
+
 # ympt-cli
 
 Find matches on YemaPT for completed torrents across qBittorrent, Transmission, Deluge and rTorrent. Preview the plan before adding a task. Cross-seeding keeps the source task in place.

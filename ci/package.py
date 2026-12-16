@@ -8,6 +8,7 @@ from pathlib import Path
 
 DIST = Path("dist")
 SUPPORT = {
+    "docs/public/logo-128.png": Path("docs/public/logo-128.png"),
     "docs/public/terminal.svg": Path("docs/public/terminal.svg"),
     "LICENSE": Path("LICENSE"),
     "man/man1/ympt.1": DIST / "extras/man/man1/ympt.1",

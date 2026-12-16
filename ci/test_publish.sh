@@ -5,7 +5,7 @@ root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 cp Dockerfile ci/publish.sh README*.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md TESTING.md "$root/"
 mkdir -p "$root/docs/public"
-cp docs/public/terminal.svg "$root/docs/public/"
+cp docs/public/logo-128.png docs/public/terminal.svg "$root/docs/public/"
 mkdir "$root/ci"
 cp ci/{package,release_notes,version}.py "$root/ci/"
 cd "$root"
@@ -85,7 +85,7 @@ for filename, binary in expected.items():
             readme = tar.extractfile("README.md").read()
             names = tar.getnames()
     assert b"/blob/v0.1.4/SECURITY.md" in readme
-    assert {"README.en.md", "docs/public/terminal.svg"} <= set(names)
+    assert {"README.en.md", "docs/public/logo-128.png", "docs/public/terminal.svg"} <= set(names)
     assert {"LICENSE", "README.md", "completions/ympt.zsh", "man/man1/ympt.1"} <= set(names)
 CHECK
 git tag v0.1.0-dev.3.g9eba2a2

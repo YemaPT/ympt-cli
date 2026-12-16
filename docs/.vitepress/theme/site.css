@@ -17,12 +17,3 @@
 .VPHome .VPFeature .details { font-size: 15px; }
 .vp-doc h2 { letter-spacing: 0; }
 .vp-doc table { font-size: .94em; }
-@media (min-width: 960px) {
-  .VPHome .VPHero .image-container { transform: none; width: 100%; height: 100%; min-height: 230px; }
-  .VPHome .VPHero .image-src { max-width: 104%; max-height: none; width: 104%; }
-}
-@media (max-width: 959px) {
-  .VPHome .VPHero .image { margin: 0 0 24px; }
-  .VPHome .VPHero .image-container { width: min(100%, 620px); height: auto; aspect-ratio: 840/282; }
-  .VPHome .VPHero .image-src { width: 100%; max-width: 100%; }
-}

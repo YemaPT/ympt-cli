@@ -6,8 +6,8 @@ hero:
   text: 用已有文件在 YemaPT 辅种
   tagline: 连接四款下载器，按分片匹配。先预演，再确认添加。
   image:
-    src: /terminal.svg
-    alt: 三项合成任务的真实预演报告，仅一项匹配
+    src: /logo.png
+    alt: 终端窗口中的 YemaPT 小马
   actions:
     - theme: brand
       text: 第一次辅种
@@ -32,6 +32,10 @@ features:
     link: /features/daemon
     linkText: 配置守护进程
 ---
+
+## 辅种预演
+
+![三项合成任务的真实预演报告，仅一项匹配](/terminal.svg)
 
 ## 常用入口
 

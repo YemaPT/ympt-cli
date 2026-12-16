@@ -30,8 +30,12 @@ export default defineConfig({
   description: 'YemaPT 辅种、做种管理与自动巡检工具',
   lastUpdated: true,
   sitemap: { hostname: 'https://yemapt.github.io/ympt-cli/' },
-  head: [['meta', { property: 'og:image', content: 'https://yemapt.github.io/ympt-cli/social.png' }]],
+  head: [
+    ['link', { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/ympt-cli/logo-32.png' }],
+    ['meta', { property: 'og:image', content: 'https://yemapt.github.io/ympt-cli/social.png' }]
+  ],
   themeConfig: {
+    logo: { src: '/logo-128.png', alt: '' },
     search: {
       provider: 'local',
       options: { locales: { root: { translations: {
