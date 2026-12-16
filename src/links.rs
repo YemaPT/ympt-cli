@@ -1,5 +1,5 @@
 use crate::{
-    config::{Client, mapped},
+    config::{Client, client_absolute, client_join, map_to_local, mapped},
     domain::{Files, Task, Torrent, safe_path},
 };
 use anyhow::{Context, Result, ensure};
@@ -10,21 +10,16 @@ use std::{
 
 // Never use the fallback identity path when mappings were explicitly configured.
 fn resolve(c: &Client, path: &Path) -> Result<PathBuf> {
+    let original = path.to_str().context("非 UTF-8 路径")?;
     ensure!(
-        path.is_absolute() && !path.components().any(|p| matches!(p, Component::ParentDir)),
+        client_absolute(original) && !original.split(['/', '\\']).any(|s| s == ".."),
         "硬链接路径必须为绝对路径"
     );
-    ensure!(
-        c.data_path_mappings.is_empty()
-            || c.data_path_mappings
-                .iter()
-                .any(|m| path.starts_with(&m.from)),
-        "硬链接路径没有匹配映射"
-    );
-    let local = mapped(
-        path.to_str().context("非 UTF-8 路径")?,
-        &c.data_path_mappings,
-    );
+    let local = if c.data_path_mappings.is_empty() {
+        path.to_path_buf()
+    } else {
+        map_to_local(original, &c.data_path_mappings).context("硬链接路径没有匹配映射")?
+    };
     ensure!(
         local.is_absolute()
             && !local
@@ -82,8 +77,8 @@ pub fn probe_dir(c: &Client, dir: &str) -> Result<tempfile::TempDir> {
 }
 pub fn probe_source(c: &Client, probe: &Path, task: &Task, files: &Files) -> Result<()> {
     let (name, _) = files.first().context("没有可采样的文件")?;
-    let source =
-        resolve(c, &Path::new(&task.dir).join(name)).context("检查 link_dir 对应的源数据映射")?;
+    let source = resolve(c, Path::new(&client_join(&task.dir, name)))
+        .context("检查 link_dir 对应的源数据映射")?;
     ensure!(
         source.symlink_metadata()?.is_file(),
         "link_dir 采样源必须为普通文件"
@@ -117,7 +112,7 @@ pub fn create(
         .files
         .iter()
         .map(|(name, size)| {
-            let path = resolve(c, &Path::new(&task.dir).join(name))?;
+            let path = resolve(c, Path::new(&client_join(&task.dir, name)))?;
             let meta = path.symlink_metadata()?;
             ensure!(
                 meta.is_file() && meta.len() == *size,
@@ -126,10 +121,10 @@ pub fn create(
             Ok(path)
         })
         .collect::<Result<Vec<_>>>()?;
-    let dest = Path::new(dir).join(&torrent.hash);
+    let dest = client_join(dir, &torrent.hash);
     let local = root.join(&torrent.hash);
     ensure!(
-        mapped(dest.to_str().context("无效路径")?, &c.data_path_mappings) == local,
+        mapped(&dest, &c.data_path_mappings) == local,
         "链接目录映射冲突"
     );
     let staging = tempfile::Builder::new()
@@ -176,5 +171,5 @@ pub fn create(
         }
         return Err(e);
     }
-    Ok(dest.to_string_lossy().into_owned())
+    Ok(dest)
 }

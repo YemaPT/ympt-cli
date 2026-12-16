@@ -1,0 +1,59 @@
+name: Documentation
+run-name: Documentation (${{ github.ref_name }})
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev]
+    paths:
+      - 'docs/**'
+      - 'README*.md'
+      - 'ci/check_docs.py'
+      - 'src/defaults.yaml'
+      - '.github/workflows/pages.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ympt-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
+    outputs:
+      publish: ${{ steps.channel.outputs.publish }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - id: channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Once main contains the docs workflow, dev can only validate.
+          git rev-parse --verify origin/main
+          if [[ "$GITHUB_REF_NAME" == main ]] || ! git cat-file -e origin/main:.github/workflows/pages.yml 2>/dev/null; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - run: make docs
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: docs/.vitepress/dist
+  deploy:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,5 +1,11 @@
 # 贡献指南
 
+## 改进文档
+
+中文手册与英文指南都在 docs 目录。请使用 Node.js 22.20+ 或 24，在仓库根目录运行 `make docs` 检查依赖、排版、静态构建和链接，再用 `npm run dev --prefix docs` 预览。运行 `cargo build --locked` 后执行 `python3 ci/test_doc_examples.py`，需要 Docker Compose。终端示例仅用合成数据，运行 `python3 ci/terminal_demo.py` 更新。请勿提交 node_modules、站点缓存或生成的 dist。
+
+## 代码与测试
+
 使用 Rust 1.89 或更高版本、C 工具链和 Python 3.11 或更高版本。建议在临时目录运行本地夹具。普通开发无需站点账号。
 
 ```sh

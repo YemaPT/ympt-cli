@@ -101,27 +101,30 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         .filter(|k| !k.is_empty())
         .or(cfg.public_key.as_deref());
     let mut verified = None;
-    let preview = channel.map_or(cfg.allow_prerelease, |c| c != "stable");
-    let rel = if let Some(key) = key
-        && !preview
-    {
-        let path = match &a.version {
-            Some(v) => format!("download/v{}", version(v)?),
-            None => "latest/download".to_owned(),
-        };
+    let requested = a.version.as_deref().map(version).transpose()?;
+    let preview = match &requested {
+        Some(v) => !v.pre.is_empty(),
+        None => channel.map_or(cfg.allow_prerelease, |c| c != "stable"),
+    };
+    let signed_manifest = |key: &str, path: &str| {
         let endpoint = format!("{prefix}https://github.com/{repo}/releases/{path}/SHA256SUMS");
         let bytes = http::send(client.get(&endpoint))?.body;
         let sig = http::send(client.get(format!("{endpoint}.minisig")))?.text();
-        let (tag, sums) = verify_manifest(key, &bytes, &sig)?;
-        if let Some(requested) = &a.version {
-            ensure!(version(requested)? == version(&tag)?, "签名版本与请求不符");
-        }
+        verify_manifest(key, &bytes, &sig)
+    };
+    let rel = if let Some(key) = key
+        && !preview
+    {
+        let path = requested.as_ref().map_or_else(
+            || "latest/download".to_owned(),
+            |v| format!("download/v{v}"),
+        );
+        let (tag, sums) = signed_manifest(key, &path)?;
         verified = Some(sums);
         json!({"tag_name":tag})
-    } else if let Some(tag) = &a.version {
-        version(tag)?;
-        http::send(client.get(format!("{base}/tags/{tag}")))?.json()?
-    } else if channel.map_or(cfg.allow_prerelease, |c| c != "stable") {
+    } else if let Some(v) = &requested {
+        http::send(client.get(format!("{base}/tags/v{v}")))?.json()?
+    } else if preview {
         let mut best: Option<(Version, Value)> = None;
         for page in 1..=10 {
             let releases =
@@ -145,6 +148,19 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     let tag = rel["tag_name"].as_str().context("缺少 tag_name")?;
     let latest = version(tag)?;
     ensure!(tag == format!("v{latest}"), "非法版本标签");
+    ensure!(
+        requested.as_ref().is_none_or(|v| v == &latest),
+        "发布标签与请求不符"
+    );
+    if let Some(key) = key
+        && latest.pre.is_empty()
+        && verified.is_none()
+    {
+        // Legacy allow_prerelease can resolve to a stable release.
+        let (signed, sums) = signed_manifest(key, &format!("download/{tag}"))?;
+        ensure!(signed == tag, "签名版本与请求不符");
+        verified = Some(sums);
+    }
     let current = version(env!("CARGO_PKG_VERSION"))?;
     let switching = a.channel.is_some()
         && !current.pre.is_empty()
@@ -177,19 +193,58 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         "明确指定 --force 才可回退"
     );
     let origin = format!("https://github.com/{repo}/releases/download/{tag}");
-    let name = format!("ympt-{}{}", env!("TARGET"), std::env::consts::EXE_SUFFIX);
+    let name = match env!("TARGET") {
+        "x86_64-unknown-linux-musl" | "x86_64-unknown-linux-gnu" => "ympt-linux-x64.tar.gz",
+        "aarch64-unknown-linux-musl" | "aarch64-unknown-linux-gnu" => "ympt-linux-arm64.tar.gz",
+        "x86_64-apple-darwin" => "ympt-macos-x64.tar.gz",
+        "aarch64-apple-darwin" => "ympt-macos-arm64.tar.gz",
+        "aarch64-pc-windows-msvc" => "ympt-windows-arm64-msvc.zip",
+        "x86_64-pc-windows-msvc" => "ympt-windows-x64-msvc.zip",
+        "x86_64-pc-windows-gnu" => "ympt-windows-x64-gnu.zip",
+        _ => anyhow::bail!("当前平台没有对应的发布包"),
+    };
     // Keep the checksum independent of the download mirror.
     let sums = match verified {
         Some(s) => s,
         None => http::send(client.get(format!("{origin}/SHA256SUMS")))?.text(),
     };
     let bytes = http::send(client.get(format!("{prefix}{origin}/{name}")))?.body;
-    install_verified(&name, &sums, &bytes, &latest)?;
+    install_verified(name, &sums, &bytes, &latest)?;
     result["updated"] = json!(true);
     if fs::File::open(pid).is_ok_and(|f| f.try_lock().is_err()) {
         log("warn", "升级完成，请重启 ympt daemon")
     }
     Ok(result)
+}
+
+#[cfg(unix)]
+fn executable(bytes: &[u8]) -> Result<Vec<u8>> {
+    // Bound the entire tar stream, including metadata and skipped members.
+    let tar = http::bounded(flate2::read::GzDecoder::new(bytes))?;
+    let mut archive = tar::Archive::new(tar.as_slice());
+    let mut binary = None;
+    for entry in archive.entries()? {
+        let entry = entry?;
+        if entry.path_bytes().as_ref() == b"ympt" {
+            ensure!(
+                binary.is_none() && entry.header().entry_type().is_file(),
+                "无效或重复的 ympt"
+            );
+            binary = Some(http::bounded(entry)?);
+        }
+    }
+    binary.context("压缩包缺少 ympt")
+}
+
+#[cfg(windows)]
+fn executable(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let entry = archive.by_name("ympt.exe")?;
+    ensure!(
+        entry.is_file() && entry.size() <= http::MAX,
+        "无效的 ympt.exe"
+    );
+    http::bounded(entry)
 }
 
 fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> Result<()> {
@@ -206,8 +261,10 @@ fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> R
         "SHA-256 校验失败，停止更新"
     );
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join(name);
-    fs::write(&path, bytes)?;
+    let path = dir
+        .path()
+        .join(format!("ympt{}", std::env::consts::EXE_SUFFIX));
+    fs::write(&path, executable(bytes)?)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -223,10 +280,47 @@ fn install_verified(name: &str, sums: &str, bytes: &[u8], latest: &Version) -> R
     Ok(())
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn read_windows_zip() -> Result<()> {
+    use std::io::{Cursor, Write};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for name in ["nested/ympt.exe", "ympt.exe"] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(name.as_bytes())?;
+    }
+    assert_eq!(executable(&zip.finish()?.into_inner())?, b"ympt.exe");
+    assert!(executable(b"broken").is_err());
+    Ok(())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
     const CANDIDATE: &[u8] = b"#!/bin/sh\nprintf 'ympt 1.0.0\\n'\n";
+
+    fn package(names: &[&str]) -> Result<Vec<u8>> {
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(
+            Vec::new(),
+            flate2::Compression::fast(),
+        ));
+        for name in names {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(CANDIDATE.len() as u64);
+            header.set_cksum();
+            tar.append_data(&mut header, name, CANDIDATE)?;
+        }
+        Ok(tar.into_inner()?.finish()?)
+    }
+
+    #[test]
+    fn only_extract_root_executable() -> Result<()> {
+        assert!(executable(&package(&["sub/ympt"])?).is_err());
+        assert!(executable(&package(&["ympt", "ympt"])?).is_err());
+        assert!(executable(b"broken").is_err());
+        assert_eq!(executable(&package(&["README.md", "ympt"])?)?, CANDIDATE);
+        Ok(())
+    }
 
     #[test]
     fn replace_disposable_copy() -> Result<()> {
@@ -234,17 +328,18 @@ mod tests {
         if exe.file_name() == Some(std::ffi::OsStr::new("ympt-update-fixture"))
             && std::env::var_os("YMPT_TEST_COPY").as_deref() == Some(exe.as_os_str())
         {
-            let hash = hex::encode(Sha256::digest(CANDIDATE));
+            let archive = package(&["ympt"])?;
+            let hash = hex::encode(Sha256::digest(&archive));
             let sums = format!("{hash}  ympt-test");
             let version = version("v1.0.0")?;
             let before = fs::metadata(&exe)?.len();
-            assert!(install_verified("wrong", &sums, CANDIDATE, &version).is_err());
+            assert!(install_verified("wrong", &sums, &archive, &version).is_err());
             assert!(install_verified("ympt-test", &sums, b"invalid", &version).is_err());
             assert!(
-                install_verified("ympt-test", &sums, CANDIDATE, &Version::new(2, 0, 0)).is_err()
+                install_verified("ympt-test", &sums, &archive, &Version::new(2, 0, 0)).is_err()
             );
             assert_eq!(fs::metadata(exe)?.len(), before);
-            return install_verified("ympt-test", &sums, CANDIDATE, &version);
+            return install_verified("ympt-test", &sums, &archive, &version);
         }
         let tmp = tempfile::tempdir()?;
         let copy = tmp.path().join("ympt-update-fixture");

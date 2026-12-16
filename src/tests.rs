@@ -147,6 +147,14 @@ fn prune_limits_and_history() -> Result<()> {
         )?;
     }
     assert_eq!(db.stats()?["runs"], 500);
+    assert_eq!(db.recent(1, false)?["history"][0]["run_id"], 510);
+    assert_eq!(db.recent(20, true)?["history"], json!([]));
+    db.history(
+        1,
+        "daemon",
+        &json!({"scanned":1,"failed":1,"added":0,"taken_over":0}),
+    )?;
+    assert_eq!(db.recent(1, true)?["history"][0]["trigger"], "daemon");
     db.clear("all")?;
     assert_eq!(db.stats()?["runs"], 500);
     Ok(())
@@ -174,5 +182,51 @@ fn v2_and_legacy_names() -> Result<()> {
         &vec![("a".into(), 2)],
         &vec![("x".into(), 1), ("y".into(), 1)]
     ));
+    Ok(())
+}
+
+#[test]
+fn foreign_paths_do_not_depend_on_host() -> Result<()> {
+    use crate::source::remote_path;
+    let maps = [
+        Mapping {
+            from: "/data".into(),
+            to: "a".into(),
+        },
+        Mapping {
+            from: "/data/q/".into(),
+            to: "b".into(),
+        },
+    ];
+    assert_eq!(
+        remote_path("/data/q/x.torrent", "/root", &maps)?,
+        "/root/b/x.torrent"
+    );
+    assert_eq!(
+        remote_path("/data2/q/x.torrent", "", &maps)?,
+        "/data2/q/x.torrent"
+    );
+    assert_eq!(
+        remote_path("/src/文件.torrent", "/box", &[])?,
+        "/box/文件.torrent"
+    );
+    assert_eq!(
+        remote_path(r"C:\src\a.torrent", "/box", &[])?,
+        "/box/a.torrent"
+    );
+    assert!(remote_path("/src/../x.torrent", "/box", &[]).is_err());
+    let unc = Mapping {
+        from: r"\\nas\share".into(),
+        to: "local".into(),
+    };
+    assert_eq!(
+        mapped(r"\\nas\share\dir\file", &[unc]),
+        Path::new("local/dir/file")
+    );
+    assert!(client_absolute("/downloads"));
+    assert!(client_absolute(r"\\host\share"));
+    assert!(!client_absolute("C:relative"));
+    assert_eq!(client_join("/downloads/", "a/b"), "/downloads/a/b");
+    assert_eq!(client_join(r"C:\downloads", "a/b"), r"C:\downloads\a\b");
     Ok(())
 }

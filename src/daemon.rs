@@ -42,7 +42,13 @@ fn notify(c: &Config, summary: &Value) -> Result<()> {
         NotifyFormat::Discord => json!({"content":text}),
     };
     // A notification URL, response body and even headers may contain credentials.
-    let http = http::builder(c.yemapt.timeout.duration()).build()?;
+    let mut builder = http::builder(c.yemapt.timeout.duration());
+    if let Some(proxy) = &d.notify_proxy {
+        builder = builder.proxy(
+            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 daemon.notify_proxy"))?,
+        );
+    }
+    let http = builder.build()?;
     let response = http
         .post(url)
         .json(&payload)

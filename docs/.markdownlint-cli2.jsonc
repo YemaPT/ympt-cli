@@ -1,0 +1,19 @@
+{
+  "config": {
+    "default": false,
+    "MD001": true,
+    "MD003": { "style": "atx" },
+    "MD009": true,
+    "MD018": true,
+    "MD019": true,
+    "MD022": true,
+    "MD023": true,
+    "MD025": true,
+    "MD031": true,
+    "MD032": true,
+    "MD040": true,
+    "MD045": true,
+    "MD047": true
+  },
+  "ignores": ["node_modules/**", ".vitepress/**"]
+}

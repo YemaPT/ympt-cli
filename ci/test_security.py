@@ -62,6 +62,35 @@ class Policy(unittest.TestCase):
         self.assertTrue(protection.check(True))
         self.assertFalse(self.writes)
 
+    def test_solo_policy(self):
+        rules = {r["type"]: r for r in protection.RULESET["rules"]}
+        self.assertFalse(protection.RULESET["bypass_actors"])
+        self.assertFalse(any(rules["pull_request"]["parameters"].values()))
+        self.assertTrue(
+            rules["required_status_checks"]["parameters"][
+                "strict_required_status_checks_policy"
+            ]
+        )
+        self.state["branches/main"] = {"protected": True}
+        policy = self.state["branches/main/protection"] = {
+            "enforce_admins": {"enabled": True},
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 0,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+            },
+            "required_status_checks": {
+                "strict": True,
+                "checks": [{"context": "ympt-ci-required", "app_id": 15368}],
+            },
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+        self.assertFalse(protection.check(True))
+        self.assertNotIn("rulesets", self.writes)
+        policy["enforce_admins"]["enabled"] = False
+        self.assertTrue(protection.check())
+
     def test_wrong_repo(self):
         self.state[""]["full_name"] = "someone/ympt-cli"
         with self.assertRaises(SystemExit):
@@ -78,9 +107,15 @@ class Workflow(unittest.TestCase):
         gate = ci.split("name: Require every test and security check")[1].split(
             "run: |"
         )[1]
-        env = dict(os.environ, SECURITY="success", TESTS="success", DOCKER="success")
+        env = dict(
+            os.environ,
+            DOCS="success",
+            SECURITY="success",
+            TESTS="success",
+            DOCKER="success",
+        )
         subprocess.run(["bash", "-ec", gate], env=env, check=True)
-        for job in ("SECURITY", "TESTS", "DOCKER"):
+        for job in ("DOCS", "SECURITY", "TESTS", "DOCKER"):
             for state in ("failure", "skipped", "cancelled"):
                 self.assertNotEqual(
                     subprocess.run(
@@ -88,6 +123,79 @@ class Workflow(unittest.TestCase):
                     ).returncode,
                     0,
                 )
+
+    def test_ubuntu_packages(self):
+        # Exercise the real wrapper without privileges, downloads or a Linux host.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, script in {
+                "lsb_release": "echo noble",
+                "dpkg": 'echo "$ARCH"',
+                "sudo": """
+                    test "$1" = apt-get
+                    for arg in "$@"; do
+                        case "$arg" in
+                            Dir::Etc::sourcelist=*) cat "${arg#*=}" >"$TMPDIR/list" ;;
+                            update|install) echo "$arg" >>"$TMPDIR/calls"
+                                if [ "$arg" = "$FAIL" ]; then exit 100; fi ;;
+                        esac
+                    done
+                    echo "$*" >>"$TMPDIR/options"
+                """,
+            }.items():
+                stub = root / name
+                stub.write_text("#!/bin/sh\nset -eu\n" + textwrap.dedent(script))
+                stub.chmod(0o755)
+            for arch, fail in [
+                ("amd64", ""),
+                ("arm64", ""),
+                ("amd64", "update"),
+                ("arm64", "install"),
+            ]:
+                with self.subTest(arch=arch, fail=fail):
+                    calls = root / "calls"
+                    calls.write_text("")
+                    env = dict(
+                        os.environ,
+                        PATH=f"{tmp}:{os.environ['PATH']}",
+                        TMPDIR=tmp,
+                        ARCH=arch,
+                        FAIL=fail,
+                    )
+                    result = subprocess.run(
+                        ["sh", "ci/apt-install.sh", "musl-tools"], env=env, check=False
+                    )
+                    self.assertEqual(result.returncode, 100 if fail else 0)
+                    self.assertEqual(
+                        calls.read_text().splitlines(),
+                        ["update"] if fail == "update" else ["update", "install"],
+                    )
+                    sources = (root / "list").read_text().splitlines()
+                    hosts = {line.split()[2].split("/")[2] for line in sources}
+                    expected = (
+                        {"ports.ubuntu.com"}
+                        if arch == "arm64"
+                        else {"archive.ubuntu.com", "security.ubuntu.com"}
+                    )
+                    self.assertEqual(hosts, expected)
+                    self.assertTrue(all("signed-by=" in s for s in sources))
+            for line in (root / "options").read_text().splitlines():
+                for flag in (
+                    "Dir::Etc::sourceparts=-",
+                    "Acquire::Retries=3",
+                    "Acquire::https::Timeout=30",
+                    "APT::Update::Error-Mode=any",
+                ):
+                    self.assertIn(flag, line)
+
+    def test_rehearsal(self):
+        workflow = Path(".github/workflows/signing-check.yml").read_text()
+        self.assertIn("permissions: {}", workflow)
+        self.assertIn("github.ref == 'refs/heads/main' && github.ref_protected", workflow)
+        self.assertIn("environment: release-signing", workflow)
+        self.assertIn("minisign -Vm", workflow)
+        for forbidden in ("checkout@", "upload-artifact", "gh release", "publish.sh"):
+            self.assertNotIn(forbidden, workflow)
 
     def test_signing(self):
         release = Path(".github/workflows/release.yml").read_text()

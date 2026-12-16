@@ -230,17 +230,50 @@ pub struct Mapping {
     pub from: String,
     pub to: String,
 }
-pub fn mapped(path: &str, maps: &[Mapping]) -> PathBuf {
+// Downloaders may report POSIX paths even when ympt runs on Windows.
+pub fn client_absolute(path: &str) -> bool {
+    let b = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with(r"\\")
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\'))
+}
+pub fn client_join(dir: &str, name: &str) -> String {
+    let sep = if dir.contains('\\') && !dir.contains('/') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!(
+        "{}{sep}{}",
+        dir.trim_end_matches(['/', '\\']),
+        name.replace('/', &sep.to_string())
+    )
+}
+pub fn map_to_local(path: &str, maps: &[Mapping]) -> Option<PathBuf> {
+    // Translate foreign Windows paths before native component matching.
+    let normalize = |p: &str| {
+        if client_absolute(p) && !p.starts_with('/') {
+            p.replace('\\', "/")
+        } else {
+            p.to_owned()
+        }
+    };
+    let path = normalize(path);
     maps.iter()
         .filter_map(|m| {
-            Path::new(path)
-                .strip_prefix(&m.from)
+            Path::new(&path)
+                .strip_prefix(normalize(&m.from))
                 .ok()
                 .map(|s| (m.from.len(), Path::new(&m.to).join(s)))
         })
         .max_by_key(|x| x.0)
         .map(|x| x.1)
-        .unwrap_or_else(|| path.into())
+}
+pub fn mapped(path: &str, maps: &[Mapping]) -> PathBuf {
+    map_to_local(path, maps).unwrap_or_else(|| path.into())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -351,6 +384,7 @@ pub struct Daemon {
     pub pid_file: String,
     pub tasks: Tasks,
     pub webhook: Option<String>,
+    pub notify_proxy: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -535,6 +569,7 @@ pub fn mask(v: &mut Value) {
                         | "token"
                         | "chat_id"
                         | "webhook"
+                        | "notify_proxy"
                         | "private_key_path"
                         | "auth_key_file"
                 ) {
@@ -714,6 +749,9 @@ impl Config {
                 "Telegram 需要 daemon.chat_id"
             );
         }
+        if let Some(proxy) = &cfg.daemon.notify_proxy {
+            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 daemon.notify_proxy"))?;
+        }
         if let Some(webhook) = &cfg.daemon.webhook {
             ensure!(
                 reqwest::Url::parse(webhook).is_ok_and(|u| matches!(u.scheme(), "http" | "https")),
@@ -770,7 +808,7 @@ impl Config {
             );
             if let Some(dir) = &c.seed.policy.link_dir {
                 ensure!(
-                    Path::new(dir).is_absolute()
+                    client_absolute(dir)
                         && !dir.split(['/', '\\']).any(|s| s == "..")
                         && !c.seed.policy.auto_tmm,
                     "link_dir 需要下载器绝对路径并关闭 auto_tmm"

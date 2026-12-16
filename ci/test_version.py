@@ -16,6 +16,12 @@ class VersionTests(unittest.TestCase):
                 [
                     "README.md",
                     "docs/a.md",
+                    "docs/.vitepress/config.mts",
+                    "docs/.vitepress/theme/site.css",
+                    "docs/package.json",
+                    "docs/package-lock.json",
+                    "docs/public/social.png",
+                    ".github/workflows/pages.yml",
                     "TESTING.md",
                     "README.zh.md",
                     ".github/ISSUE_TEMPLATE/bug.yml",
@@ -28,6 +34,8 @@ class VersionTests(unittest.TestCase):
             "install.sh",
             "examples/config.yaml",
             "docs/build.sh",
+            ".github/workflows/release.yml",
+            "ci/package.py",
             "Cargo.lock",
         ]:
             self.assertFalse(docs_only(["README.md", f]))
@@ -56,6 +64,14 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(
             plan(dict(env, BEFORE="0" * 40)), {"version": "", "live": "false"}
         )
+        with patch.object(
+            version,
+            "git",
+            return_value="ci/version.py\0.github/workflows/signing-check.yml\0",
+        ):
+            self.assertEqual(
+                plan(dict(env, BEFORE="abc")), {"version": "", "live": "false"}
+            )
         with patch.object(version, "git", side_effect=["v0.1.3", ""]):
             self.assertEqual(
                 plan(env), {"version": "0.1.4", "channel": "stable", "live": "true"}

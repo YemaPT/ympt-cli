@@ -1,0 +1,18 @@
+{
+  "name": "ympt-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "markdownlint-cli2 '*.md' '{clients,guide,deployment,reference,concepts,features,development,en}/*.md' '../README*.md'",
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "markdownlint-cli2": "0.24.2",
+    "vitepress": "2.0.0-alpha.21"
+  },
+  "overrides": {
+    "katex": "0.19.1"
+  }
+}

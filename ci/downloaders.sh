@@ -1,7 +1,6 @@
 #!/bin/sh
 set -eu
-sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends qbittorrent-nox transmission-daemon rtorrent deluged deluge-web python3-libtorrent
+sh ci/apt-install.sh "$@" qbittorrent-nox transmission-daemon rtorrent deluged deluge-web python3-libtorrent
 sudo systemctl stop transmission-daemon deluged deluge-web || true
 cat >> "$GITHUB_ENV" <<'ENV'
 YMPT_QB=/usr/bin/qbittorrent-nox

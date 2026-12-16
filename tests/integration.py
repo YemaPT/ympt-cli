@@ -749,6 +749,21 @@ class TestCLI(unittest.TestCase):
         self.cli("seed", "-y", code=3)
         self.assertEqual(source.read_bytes(), PAYLOAD)
 
+    def test_history_and_notify_proxy(self):
+        self.cfg["daemon"] = {"notify_proxy": "http://demo:private-value@127.0.0.1:3128"}
+        self.write()
+        self.assertEqual(self.cli("config")["effective"]["daemon"]["notify_proxy"], "***")
+        self.assertEqual(self.cli("cache", "history")["history"], [])
+        self.cli("seed", "-y")
+        rows = self.cli("cache", "history", "--limit", "1")["history"]
+        self.assertEqual(len(rows), 1)
+        self.assertGreater(rows[0]["scanned"], 0)
+        self.assertEqual(self.cli("cache", "history", "--failed")["history"], [])
+        self.assertIn("触发方式", self.cli("cache", "history", json_out=False))
+        self.cfg["daemon"]["notify_proxy"] = "http://[invalid"
+        self.write()
+        self.cli("config", code=2)
+
     def test_bad_config_field_and_help(self):
         self.cfg["daemon"] = {"notify_on": "unknown"}
         self.write()
@@ -809,6 +824,21 @@ class TestCLI(unittest.TestCase):
                     start = time.monotonic()
                     self.assertEqual(post("incorrect", H), 401)
                     self.assertLess(time.monotonic() - start, 1.5)
+                # Send headers and body separately, as urllib can do on macOS.
+                with socket.create_connection(
+                    ("127.0.0.1", int(address.split(":")[1])), timeout=2
+                ) as split:
+                    split.sendall(
+                        b"POST /api/webhook HTTP/1.1\r\nHost: localhost\r\n"
+                        b"Authorization: Bearer incorrect\r\nContent-Length: 2\r\n\r\n"
+                    )
+                    split.settimeout(0.2)
+                    with self.assertRaises(socket.timeout):
+                        split.recv(1)
+                    split.settimeout(2)
+                    split.sendall(b"{}")
+                    with split.makefile("rb") as reply:
+                        self.assertTrue(reply.readline().startswith(b"HTTP/1.1 401 "))
                 for _ in range(18):
                     self.assertEqual(post("incorrect", H), 401)
                 self.assertEqual(post(token, "bad"), 400)
@@ -931,7 +961,8 @@ class TestCLI(unittest.TestCase):
                 self.cli("daemon", code=1)
                 self.cfg["logging"] = {"file_dir": str(self.home / "new-logs")}
                 self.cfg["daemon"] = {
-                    "webhook": self.url + "/webhook",
+                    "webhook": "http://notification.invalid/webhook",
+                    "notify_proxy": self.url,
                     "tasks": {
                         "seed": {"interval": "1h", "jitter": 0, "run_on_start": False}
                     },

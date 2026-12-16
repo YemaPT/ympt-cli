@@ -21,8 +21,35 @@ def docs_only(paths):
     return all(
         ("/" not in p and p.lower().endswith((".md", ".rst")))
         or p.startswith((".github/ISSUE_TEMPLATE/", ".github/pull_request_template."))
-        or p.startswith("docs/")
-        and p.lower().endswith((".md", ".rst", ".txt", ".png", ".svg", ".jpg"))
+        or p
+        in {
+            ".github/workflows/pages.yml",
+            "docs/package.json",
+            "docs/package-lock.json",
+            "docs/.markdownlint-cli2.jsonc",
+            "ci/check_docs.py",
+            "ci/test_doc_examples.py",
+            "ci/terminal_demo.py",
+        }
+        or (
+            p.startswith("docs/")
+            and p.lower().endswith(
+                (
+                    ".md",
+                    ".rst",
+                    ".txt",
+                    ".png",
+                    ".svg",
+                    ".jpg",
+                    ".css",
+                    ".ts",
+                    ".mts",
+                    ".js",
+                    ".mjs",
+                    ".vue",
+                )
+            )
+        )
         for p in paths
     )
 
@@ -93,7 +120,18 @@ def plan(env):
         return {"version": "", "live": str(branch == "main").lower()}
     if before and before.strip("0"):
         diff = git("diff", "--no-renames", "--name-only", "-z", before, sha)
-        if docs_only(diff.rstrip("\0").split("\0")):
+        changes = set(diff.rstrip("\0").split("\0"))
+        # A signing rehearsal changes no shipped files and must never mint a tag.
+        if ".github/workflows/signing-check.yml" in changes:
+            changes -= {
+                ".github/workflows/signing-check.yml",
+                ".github/main-ruleset.json",
+                ".github/workflows/ci.yml",
+                "ci/github_security.py",
+                "tests/docker_clients.py",
+                "ci/version.py",
+            }
+        if docs_only(changes):
             return {"version": "", "live": "false"}
     tags = git("tag", "--list", "v*").splitlines()
     initial = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"][

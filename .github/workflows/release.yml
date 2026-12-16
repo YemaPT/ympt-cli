@@ -1,4 +1,5 @@
 name: Release
+run-name: Release (${{ github.ref_name }} · ${{ inputs.bump || 'auto' }})
 on:
   push:
     branches: [main]
@@ -25,7 +26,7 @@ jobs:
       channel: ${{ steps.plan.outputs.channel }}
       live: ${{ steps.plan.outputs.live }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -44,7 +45,7 @@ jobs:
     timeout-minutes: 45
     environment: live-test
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: credentials
@@ -71,6 +72,7 @@ jobs:
           YEMAPT_EXPECTED_UID: ${{ secrets.YEMAPT_EXPECTED_UID }}
         run: /usr/bin/python3 tests/prepare_live.py
   build:
+    name: Build ${{ matrix.asset }}
     needs: [plan, tests, live]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.tests.result == 'success'
@@ -80,38 +82,44 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-musl }
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { os: macos-latest, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
-          - { os: windows-latest, target: x86_64-pc-windows-gnu, ext: .exe }
+          - { os: ubuntu-24.04, asset: linux-x64, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, asset: linux-arm64, target: aarch64-unknown-linux-musl }
+          - { os: macos-15, asset: macos-arm64, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, asset: macos-x64, target: x86_64-apple-darwin }
+          - { os: windows-11-arm, asset: windows-arm64-msvc, target: aarch64-pc-windows-msvc, ext: .exe }
+          - { os: windows-latest, asset: windows-x64-msvc, target: x86_64-pc-windows-msvc, ext: .exe }
+          - { os: windows-latest, asset: windows-x64-gnu, target: x86_64-pc-windows-gnu, ext: .exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       YMPT_MINISIGN_PUBLIC_KEY: ${{ vars.YMPT_MINISIGN_PUBLIC_KEY }}
+      ASSET: ${{ matrix.asset }}
       TARGET: ${{ matrix.target }}
       EXT: ${{ matrix.ext }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: sh ci/apt-install.sh musl-tools
       - name: Build and verify release binary
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$GITHUB_REF_PROTECTED" = true
+            test -n "$YMPT_MINISIGN_PUBLIC_KEY"
+          fi
           python ci/version.py "$VERSION"
           rustup default stable
           rustup target add "$TARGET"
           cargo build --locked --release --target "$TARGET"
           mkdir artifacts
-          binary="artifacts/ympt-$TARGET$EXT"
+          binary="artifacts/ympt-$ASSET$EXT"
           cp "target/$TARGET/release/ympt$EXT" "$binary"
           test "$("$binary" --version)" = "ympt $VERSION"
           "$binary" --help
@@ -122,15 +130,20 @@ jobs:
               "$binary" completions "$shell" > "extras/completions/ympt.$shell"
             done
             "$binary" man > extras/man/man1/ympt.1
-            tar -czf artifacts/ympt-extras.tar.gz -C extras .
+            mv extras artifacts/
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             sh tests/container.sh "$binary"
             YMPT_BIN="$binary" sh tests/install.sh
           fi
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:YMPT_BIN = (Resolve-Path "artifacts/ympt-$env:ASSET.exe").Path
+          ./tests/install.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ matrix.target }}
+          name: ${{ matrix.asset }}
           path: artifacts/*
           if-no-files-found: error
           overwrite: true
@@ -144,7 +157,7 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -152,8 +165,8 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - if: github.ref == 'refs/heads/main' && vars.YMPT_MINISIGN_PUBLIC_KEY != ''
-        run: sudo apt-get update && sudo apt-get install -y minisign
+      - if: github.ref == 'refs/heads/main'
+        run: sh ci/apt-install.sh minisign
       - env:
           YMPT_MINISIGN_PUBLIC_KEY: ${{ vars.YMPT_MINISIGN_PUBLIC_KEY }}
           YMPT_MINISIGN_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && github.ref_protected && secrets.YMPT_MINISIGN_PRIVATE_KEY || '' }}

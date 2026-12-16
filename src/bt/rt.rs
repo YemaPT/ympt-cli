@@ -234,7 +234,7 @@ impl Bt<'_> {
                     tags: vec![],
                     files,
                     seconds: if finished > 0 {
-                        (chrono::Utc::now().timestamp() as u64).saturating_sub(finished)
+                        (jiff::Timestamp::now().as_second() as u64).saturating_sub(finished)
                     } else {
                         0
                     },

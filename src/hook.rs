@@ -72,13 +72,11 @@ fn receive(stream: &mut TcpStream, token: &str) -> Result<Option<String>> {
             "仅接受 POST /api/webhook"
         );
         let mut length = None;
-        let mut authenticated = false;
+        let mut authorization = None;
         for h in request.headers.iter() {
             if h.name.eq_ignore_ascii_case("authorization") {
-                if authenticated || !bool::from(h.value.ct_eq(token.as_bytes())) {
-                    return Ok(None);
-                }
-                authenticated = true;
+                authorization =
+                    Some(authorization.is_none() && bool::from(h.value.ct_eq(token.as_bytes())));
             }
             if h.name.eq_ignore_ascii_case("content-length") {
                 ensure!(length.is_none(), "重复长度");
@@ -89,13 +87,15 @@ fn receive(stream: &mut TcpStream, token: &str) -> Result<Option<String>> {
                 "不支持分块"
             );
         }
-        if !authenticated {
-            return Ok(None);
-        }
-        let len = length.context("缺少长度")?;
+        // Closing with unread POST data can reset the TCP connection and lose
+        // the 401. Finish the bounded frame before responding, even on auth failure.
+        let len = length.unwrap_or(0);
         ensure!(len <= 512 && start + len <= buf.len(), "请求过大");
         if used < start + len {
             continue;
+        }
+        if authorization != Some(true) {
+            return Ok(None);
         }
         let end = start + len;
         ensure!(

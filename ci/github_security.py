@@ -99,12 +99,33 @@ def check(apply=False):
                 missing.append(f"Restrict existing {name} to the main branch only")
     if api("codeowners/errors")["errors"]:
         missing.append("Fix CODEOWNERS on main")
+    # Existing repositories may use classic protection. Never silently layer a
+    # second policy over a different set of classic review requirements.
     sets = api("rulesets?per_page=100")
     matching = [s for s in sets if s["name"] == RULESET["name"]]
-    if not matching:
+    if not matching and api("branches/main").get("protected"):
+        current = api("branches/main/protection")
+        expected = {
+            "enforce_admins": {"enabled": True},
+            "required_pull_request_reviews": {
+                "required_approving_review_count": 0,
+                "require_code_owner_review": False,
+                "require_last_push_approval": False,
+            },
+            "required_status_checks": {
+                "strict": True,
+                "checks": [{"context": "ympt-ci-required", "app_id": 15368}],
+            },
+            "allow_force_pushes": {"enabled": False},
+            "allow_deletions": {"enabled": False},
+        }
+        if not includes(current, expected):
+            missing.append("Review existing main branch protection")
+    elif not matching:
         if apply and len(sets) < 100 and not missing:
             api("rulesets", "POST", RULESET)
-        missing.append("ympt-main ruleset")
+        else:
+            missing.append("ympt-main ruleset")
     else:
         actual = api("rulesets/" + str(matching[0]["id"]))
         rules = {rule["type"]: rule for rule in actual["rules"]}

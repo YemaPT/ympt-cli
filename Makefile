@@ -1,9 +1,10 @@
 PYTHON ?= python3
-TARGET ?= $(shell uname -m)-unknown-linux-musl
+TARGET ?= $(shell uname -m | sed 's/^arm64$$/aarch64/')-unknown-linux-musl
 export YMPT_BIN ?= target/debug/ympt
 
-.PHONY: test security remote docker fuzz-smoke
+.PHONY: test security remote docker fuzz-smoke docs
 test:
+	$(PYTHON) ci/test_preview_install.py
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 	cargo test --locked
@@ -13,6 +14,13 @@ test:
 	$(PYTHON) tests/integration.py -v
 	$(PYTHON) tests/benchmark.py
 	sh tests/install.sh
+
+docs:
+	npm ci --prefix docs --ignore-scripts --no-audit --no-fund --fetch-retries=3 --fetch-timeout=45000
+	npm audit --prefix docs --audit-level=high
+	npm run lint --prefix docs
+	npm run build --prefix docs
+	$(PYTHON) ci/check_docs.py
 
 remote:
 	cargo build --locked
