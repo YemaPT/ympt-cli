@@ -53,6 +53,9 @@ class VersionTests(unittest.TestCase):
             "GITHUB_SHA": "a8f32bc1234",
             "GITHUB_RUN_NUMBER": "128",
         }
+        self.assertEqual(
+            plan(dict(env, BEFORE="0" * 40)), {"version": "", "live": "false"}
+        )
         with patch.object(version, "git", side_effect=["v0.1.3", ""]):
             self.assertEqual(
                 plan(env), {"version": "0.1.4", "channel": "stable", "live": "true"}
@@ -89,10 +92,14 @@ class VersionTests(unittest.TestCase):
                 v = "0.1.4-dev.128.ga8f32bc"
                 stamp(v)
                 self.assertEqual(
-                    tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"],
+                    tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))[
+                        "package"
+                    ]["version"],
                     v,
                 )
-                packages = tomllib.loads(Path("Cargo.lock").read_text())["package"]
+                packages = tomllib.loads(
+                    Path("Cargo.lock").read_text(encoding="utf-8")
+                )["package"]
                 self.assertEqual(
                     [p["version"] for p in packages if p["name"] == "ympt"], [v]
                 )

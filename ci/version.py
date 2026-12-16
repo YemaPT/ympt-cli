@@ -70,13 +70,13 @@ def stamp(version):
         raise ValueError("Invalid release version")
     for file in ("Cargo.toml", "Cargo.lock"):
         path = Path(file)
-        data = path.read_text()
+        data = path.read_text(encoding="utf-8")
         data, n = re.subn(
             r'(?m)^(name = "ympt"\nversion = ")[^"]+"', rf'\g<1>{version}"', data
         )
         if n != 1:
             raise ValueError(file)
-        path.write_text(data)
+        path.write_text(data, encoding="utf-8")
 
 
 def plan(env):
@@ -86,6 +86,9 @@ def plan(env):
     sha = env["GITHUB_SHA"]
     before = env.get("BEFORE", "")
     bump = env.get("BUMP") or "patch"
+    # Creating main initializes the default branch without publishing a stable tag.
+    if branch == "main" and before == "0" * 40:
+        return {"version": "", "live": "false"}
     if bump == "test":
         return {"version": "", "live": str(branch == "main").lower()}
     if before and before.strip("0"):
@@ -93,7 +96,9 @@ def plan(env):
         if docs_only(diff.rstrip("\0").split("\0")):
             return {"version": "", "live": "false"}
     tags = git("tag", "--list", "v*").splitlines()
-    initial = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+    initial = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["package"][
+        "version"
+    ]
     preview = branch != "main"
     if (
         not preview

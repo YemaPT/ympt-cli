@@ -45,7 +45,9 @@ done
 
 if command -v minisign >/dev/null && ! printf '%s' "$YMPT_VERSION" | grep -q '-'; then
     export signed="$base"
-    minisign -G -W -p "$base/pub" -s "$base/key" >/dev/null
+    ed25519=
+    if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
+    minisign -G $ed25519 -W -p "$base/pub" -s "$base/key" >/dev/null
     YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 "$base/pub")
     export YMPT_MINISIGN_PUBLIC_KEY
     printf '# ympt %s\n%s  %s\n' "$YMPT_VERSION" "$checksum" "$asset" >"$base/SHA256SUMS"

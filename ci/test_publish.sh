@@ -30,7 +30,9 @@ grep -q 'ympt-cli:latest' log
 grep -q 'release edit v0.1.4 --draft=false --latest=true' log
 test "$(wc -l < dist/SHA256SUMS)" -eq 6
 if command -v minisign >/dev/null; then
-  minisign -G -W -p "$root/pub" -s "$root/key" >/dev/null
+  ed25519=
+  if (minisign -h 2>&1 || true) | grep -q 'Ed25519 key'; then ed25519=-E; fi
+  minisign -G $ed25519 -W -p "$root/pub" -s "$root/key" >/dev/null
   export GITHUB_REF_PROTECTED=true
   YMPT_MINISIGN_PUBLIC_KEY=$(tail -1 pub)
   YMPT_MINISIGN_PRIVATE_KEY=$(cat key)

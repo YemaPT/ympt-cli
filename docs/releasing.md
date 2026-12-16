@@ -2,7 +2,7 @@
 
 ## 首次推送前
 
-默认发布目标为 `YemaPT/ympt-cli`，Cargo 包名、命令和配置目录仍为 `ympt`、`ympt`、`~/.ympt`。首次推送含程序代码的 main 会尝试发布 v0.1.0。只想先验证时，可以先禁用发布工作流，或者先推送开发分支运行 CI。
+默认发布目标为 `YemaPT/ympt-cli`，Cargo 包名、命令和配置目录仍为 `ympt`、`ympt`、`~/.ympt`。创建 main 分支只跑测试，便于配置发布保护和签名。后续推送程序改动或手动在 main 触发发布时，首个正式版本为 v0.1.0。
 
 1. 在 GitHub 创建仓库，默认分支选 main。启用 Actions，允许发布任务用 GITHUB_TOKEN 写入仓库内容和 Packages。检查标签规则是否允许该任务创建 `v*`。将主分支及工作流变更纳入审核。
 2. 先完成下文的仓库保护设置，再添加密钥。手动配置时在 Settings → Environments 新建 `live-test`，Deployment branches and tags 仅选择分支 main。密钥放在此 Environment 内，避免放在仓库级或组织级。启用前检查站点对云主机下载、IP 和客户端版本的要求。
@@ -84,7 +84,7 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 
 ## 发布签名
 
-1. 从可信环境离线生成独立 Minisign 密钥对。CI 使用 `minisign -G -W` 生成的无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
+1. 从可信环境离线生成独立 Minisign 密钥对。CLI 验证器使用 Ed25519。Minisign 2.x 用 `minisign -G -E -W`，旧版用 `minisign -G -W`，两者都生成无口令格式，私钥明文具有完整签名能力，应离线备份并限制访问。不要把私钥存进仓库、普通 Actions Secrets、开发分支或日志。
 2. 仓库变量 `YMPT_MINISIGN_PUBLIC_KEY` 放公钥文件第二行。Environment `release-signing` 仅允许受保护的 main 分支，Secret `YMPT_MINISIGN_PRIVATE_KEY` 放完整多行私钥。`ci/github_security.py` 会检查或初始化此环境及 live-test 的分支限制。preview 环境不存放任何密钥。建议对签名环境额外要求人工审核。
 3. 正式发布的二进制内置公钥。启用签名后，main 缺私钥、分支未保护、签名不匹配均阻止发布。`SHA256SUMS` 首行为 `# ympt vX.Y.Z`，签名覆盖版本、平台文件及 `ympt-extras.tar.gz` 的摘要。另附 `SHA256SUMS.minisig`。预览版不使用正式签名密钥。未配置密钥的仓库仍使用原始 GitHub 摘要校验。
 4. 公钥需通过独立可信渠道分发。安装脚本支持环境变量 `YMPT_MINISIGN_PUBLIC_KEY`，签名模式依赖本机 minisign。CLI 有内置验证器，未内置公钥时可配置 `upgrade.public_key`。正式版签名验证失败不会退回无签名下载。`upgrade.proxy` 单独控制升级流量。镜像应支持 GitHub 的 latest/download 和 download/vX.Y.Z 路径。降级需显式 `--force`，切换预览渠道除外。
