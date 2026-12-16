@@ -74,6 +74,13 @@ pub struct Init {
 }
 #[derive(Subcommand)]
 pub enum CacheCmd {
+    /// 按时间倒序查看最近的巡检和手动运行摘要
+    History {
+        #[arg(long,default_value_t=20,value_parser=clap::value_parser!(u16).range(1..=500))]
+        limit: u16,
+        #[arg(long)]
+        failed: bool,
+    },
     /// 只读列出所有启用下载器都未报告的硬链接候选目录
     Links,
     /// 默认清理过期与孤儿记录并整理数据库

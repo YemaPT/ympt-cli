@@ -64,6 +64,7 @@ seed:
     max_add_per_run: 0
     add_interval: 200ms
 daemon:
+  notify_proxy: null
   notify_on: changes
   notify_format: json
   pid_file: ~/.ympt/ympt.pid

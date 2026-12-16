@@ -1,5 +1,5 @@
 PYTHON ?= python3
-TARGET ?= $(shell uname -m)-unknown-linux-musl
+TARGET ?= $(shell uname -m | sed 's/^arm64$$/aarch64/')-unknown-linux-musl
 export YMPT_BIN ?= target/debug/ympt
 
 .PHONY: test security remote docker fuzz-smoke docs

@@ -154,6 +154,41 @@ pub struct Pool {
     next: AtomicUsize,
     web: reqwest::blocking::Client,
 }
+pub(crate) fn remote_path(original: &str, root: &str, maps: &[Mapping]) -> Result<String> {
+    let normalized = original.replace('\\', "/");
+    let safe = |p: &str| !p.contains(['\r', '\n', '\0', '\\']) && !p.split('/').any(|s| s == "..");
+    ensure!(
+        safe(&normalized) && safe(root) && !root.starts_with("~/"),
+        "非法远程种子路径"
+    );
+    let mut path = normalized.clone();
+    let mut longest = None;
+    for m in maps {
+        let from = m.from.replace('\\', "/");
+        let prefix = from.trim_end_matches('/');
+        if let Some(tail) = normalized.strip_prefix(prefix)
+            && (tail.is_empty() || tail.starts_with('/'))
+            && longest.is_none_or(|n| prefix.len() >= n)
+        {
+            ensure!(safe(&m.to) && !m.to.starts_with("~/"), "非法远程路径映射");
+            path = format!(
+                "{}/{}",
+                m.to.trim_end_matches('/'),
+                tail.trim_start_matches('/')
+            );
+            longest = Some(prefix.len());
+        }
+    }
+    if !root.is_empty() {
+        let rel = if maps.is_empty() && client_absolute(original) {
+            path.rsplit('/').next().context("缺少种子文件名")?
+        } else {
+            path.trim_start_matches('/')
+        };
+        path = format!("{}/{}", root.trim_end_matches('/'), rel);
+    }
+    Ok(path)
+}
 impl Pool {
     pub fn new(c: &Client) -> Result<Self> {
         let mut builder =
@@ -172,16 +207,28 @@ impl Pool {
     }
     pub fn read(&self, c: &Client, original: &str) -> Result<Vec<u8>> {
         let s = &c.torrent_source;
-        let mut path = mapped(original, &s.path_mappings);
-        if !s.root.is_empty() {
-            let root = expand(&s.root);
-            path = if path.is_absolute() && s.path_mappings.is_empty() {
-                root.join(path.file_name().context("缺少种子文件名")?)
-            } else {
-                root.join(path.strip_prefix("/").unwrap_or(&path))
-            };
-        }
-        let path = path.to_str().context("路径不是 UTF-8")?;
+        let path = if matches!(s.mode, Mode::Local | Mode::Api) {
+            let mut path = mapped(original, &s.path_mappings);
+            if !s.root.is_empty() {
+                let root = expand(&s.root);
+                path = if client_absolute(original) && s.path_mappings.is_empty() {
+                    root.join(
+                        original
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .context("缺少种子文件名")?,
+                    )
+                } else {
+                    root.join(path.strip_prefix("/").unwrap_or(&path))
+                };
+            }
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("路径不是 UTF-8"))?
+        } else {
+            remote_path(original, &s.root, &s.path_mappings)?
+        };
+        let path = path.as_str();
         ensure!(
             path.to_lowercase().ends_with(".torrent")
                 && !path.contains(['\r', '\n', '\0'])

@@ -209,6 +209,15 @@ impl<'a> Db<'a> {
         )?;
         Ok(())
     }
+    pub fn recent(&self, limit: u16, failed: bool) -> Result<Value> {
+        let mut stmt=self.conn.prepare("SELECT run_id,started_at,trigger,scanned,added,taken_over,failed FROM seed_run_history WHERE (?1=0 OR failed>0) ORDER BY run_id DESC LIMIT ?2")?;
+        let rows=stmt.query_map(params![failed,limit],|r| Ok(json!({
+            "run_id":r.get::<_,i64>(0)?,"started_at":r.get::<_,i64>(1)?,
+            "trigger":r.get::<_,String>(2)?,"scanned":r.get::<_,i64>(3)?,
+            "added":r.get::<_,i64>(4)?,"taken_over":r.get::<_,i64>(5)?,"failed":r.get::<_,i64>(6)?
+        })))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"history":rows}))
+    }
     pub fn history(&self, start: i64, trigger: &str, s: &Value) -> Result<()> {
         self.conn.execute(
             "INSERT INTO seed_run_history(started_at,trigger,scanned,added,taken_over,failed)

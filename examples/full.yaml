@@ -198,6 +198,7 @@ seed:
 # ==============================================================================
 daemon:
   # 出站摘要。设为 always 可恢复每轮通知。
+  # notify_proxy: "http://127.0.0.1:7890"
   # webhook: "${YMPT_NOTIFY_URL}"
   notify_on: changes  # always / changes / failure / success
   notify_format: json  # json / telegram / bark / wechat / feishu / dingtalk / discord

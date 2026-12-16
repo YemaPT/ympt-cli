@@ -246,6 +246,33 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
     if cli.quiet {
         return Ok(());
     }
+    if let Some(rows) = v["history"].as_array() {
+        writeln!(
+            out,
+            "时间                 触发方式       扫描   新增   接管   失败"
+        )?;
+        for r in rows {
+            let date = r["started_at"]
+                .as_i64()
+                .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+                .map(|t| {
+                    t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                        .strftime("%F %T")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            writeln!(
+                out,
+                "{date}  {:<12} {:>6} {:>6} {:>6} {:>6}",
+                r["trigger"].as_str().unwrap_or("-"),
+                r["scanned"].to_string(),
+                r["added"].to_string(),
+                r["taken_over"].to_string(),
+                r["failed"].to_string()
+            )?;
+        }
+        return Ok(());
+    }
     if let (Some(items), Some(s)) = (v["items"].as_array(), v.get("summary")) {
         use unicode_width::UnicodeWidthStr;
         let mut rows = vec![
@@ -488,6 +515,9 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
         Command::Cache {
             action: Some(CacheCmd::Links),
         } => links::audit(&c)?,
+        Command::Cache {
+            action: Some(CacheCmd::History { limit, failed }),
+        } => Db::open(&home, &c.cache)?.recent(*limit, *failed)?,
         Command::Cache { action } => {
             let db = Db::open(&home, &c.cache)?;
             if let Some(CacheCmd::Clear { all, pt, pt_miss }) = action {

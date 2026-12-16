@@ -121,7 +121,7 @@ fn ask(prompt: &str, default: &str) -> Result<String> {
         .allow_empty(true)
         .interact_text()?)
 }
-fn wizard() -> Result<String> {
+fn wizard(path: &Path) -> Result<String> {
     ensure!(
         std::io::stdin().is_terminal(),
         "非交互环境请使用 config init --template"
@@ -133,41 +133,69 @@ fn wizard() -> Result<String> {
     let c = Config::parse(&serde_saphyr::to_string(&raw)?)?;
     let uid = Api::new(&c.yemapt)?.user()?;
     raw["yemapt"]["expected_user_id"] = json!(uid);
-    let types = ["qbittorrent", "transmission", "deluge", "rtorrent"];
-    let i = Select::new()
-        .with_prompt("2/2 下载器")
-        .items(types)
-        .default(0)
-        .interact()?;
-    let url = ask(
-        "下载器 URL",
-        [
-            "http://127.0.0.1:8080",
-            "http://127.0.0.1:9091",
-            "http://127.0.0.1:8112",
-            "http://127.0.0.1/RPC2",
-        ][i],
-    )?;
-    let username = if i == 2 {
-        String::new()
-    } else {
-        ask("用户名", if i == 0 { "admin" } else { "" })?
-    };
-    let password = Password::new()
-        .with_prompt("密码")
-        .allow_empty_password(true)
-        .interact()?;
-    let mut client =
-        json!({"id":types[i],"type":types[i],"url":url,"username":username,"password":password});
-    if i != 0 {
-        let root = ask("本机可见的 .torrent 目录（留空自动试读原路径）", "")?;
-        client["torrent_source"] = json!({"mode":"local","root":root});
+    loop {
+        let types = ["qbittorrent", "transmission", "deluge", "rtorrent"];
+        let i = Select::new()
+            .with_prompt("2/2 下载器")
+            .items(types)
+            .default(0)
+            .interact()?;
+        let url = ask(
+            "下载器 URL",
+            [
+                "http://127.0.0.1:8080",
+                "http://127.0.0.1:9091",
+                "http://127.0.0.1:8112",
+                "http://127.0.0.1/RPC2",
+            ][i],
+        )?;
+        let username = if i == 2 {
+            String::new()
+        } else {
+            ask("用户名", if i == 0 { "admin" } else { "" })?
+        };
+        let password = Password::new()
+            .with_prompt("密码")
+            .allow_empty_password(true)
+            .interact()?;
+        let mut client = json!({"id":types[i],"type":types[i],"url":url,"username":username,"password":password});
+        if i != 0 {
+            let root = ask("本机可见的 .torrent 目录（留空自动试读原路径）", "")?;
+            client["torrent_source"] = json!({"mode":"local","root":root});
+        }
+        raw["clients"] = json!([client]);
+        let yaml = serde_saphyr::to_string(&raw)?;
+        loop {
+            let check =
+                Config::parse(&yaml).and_then(|cfg| Sessions::open(&cfg, &[], true)?.check());
+            match check {
+                Ok(_) => return Ok(yaml),
+                Err(e) => eprintln!("配置检查失败，{e}"),
+            }
+            match Select::new()
+                .with_prompt("下一步")
+                .items([
+                    "重新配置下载器",
+                    "重试连接",
+                    "保存含凭据的未验证草稿并退出",
+                    "退出",
+                ])
+                .default(0)
+                .interact()?
+            {
+                0 => break,
+                1 => continue,
+                2 => {
+                    let mut draft = path.as_os_str().to_owned();
+                    draft.push(".draft");
+                    let draft = Path::new(&draft);
+                    save(draft, &yaml, false)?;
+                    anyhow::bail!("配置未启用，草稿已保存至 {}", draft.display());
+                }
+                _ => anyhow::bail!("已取消初始化"),
+            }
+        }
     }
-    raw["clients"] = json!([client]);
-    let yaml = serde_saphyr::to_string(&raw)?;
-    let cfg = Config::parse(&yaml)?;
-    Sessions::open(&cfg, &[], true)?.check()?;
-    Ok(yaml)
 }
 pub fn init(home: &Path, path: &Path, i: &Init) -> Result<Value> {
     let path = i.output.as_deref().unwrap_or(path);
@@ -182,7 +210,7 @@ pub fn init(home: &Path, path: &Path, i: &Init) -> Result<Value> {
         }
         .to_owned()
     } else {
-        wizard()?
+        wizard(path)?
     };
     let cfg = Config::parse(&text)?;
     save(path, &text, !i.template)?;
