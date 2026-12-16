@@ -40,6 +40,60 @@ fn resolve(c: &Client, path: &Path) -> Result<PathBuf> {
     }
     Ok(local)
 }
+/// A hash-shaped directory alone is never proof that it is safe to delete.
+pub fn audit(config: &crate::config::Config) -> Result<serde_json::Value> {
+    use std::collections::BTreeSet;
+    let mut roots = BTreeSet::new();
+    let mut active = BTreeSet::new();
+    for c in config.clients.iter().filter(|c| c.enabled) {
+        if let Some(dir) = &c.seed.policy.link_dir {
+            roots.insert(resolve(c, Path::new(dir))?);
+        }
+    }
+    ensure!(!roots.is_empty(), "没有启用 link_dir 的下载器");
+    for c in config.clients.iter().filter(|c| c.enabled) {
+        let tasks = crate::bt::Bt::connect(c, &config.yemapt.tracker_domains)
+            .and_then(|bt| bt.list(&[]))
+            .with_context(|| format!("无法完整读取 {}，终止盘点", c.id))?;
+        active.extend(tasks.into_iter().map(|t| t.hash));
+    }
+    let mut candidates = BTreeSet::new();
+    let mut scanned = 0;
+    for root in roots {
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let hash = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if crate::domain::valid_hash(&hash) && entry.file_type()?.is_dir() {
+                scanned += 1;
+                if !active.contains(&hash) {
+                    candidates.insert(entry.path());
+                }
+            }
+        }
+    }
+    Ok(serde_json::json!({"scanned": scanned, "candidates": candidates}))
+}
+
+pub fn probe_dir(c: &Client, dir: &str) -> Result<tempfile::TempDir> {
+    let root = resolve(c, Path::new(dir))?;
+    Ok(tempfile::Builder::new()
+        .prefix(".ympt-check-")
+        .tempdir_in(root)?)
+}
+pub fn probe_source(c: &Client, probe: &Path, task: &Task, files: &Files) -> Result<()> {
+    let (name, _) = files.first().context("没有可采样的文件")?;
+    let source =
+        resolve(c, &Path::new(&task.dir).join(name)).context("检查 link_dir 对应的源数据映射")?;
+    ensure!(
+        source.symlink_metadata()?.is_file(),
+        "link_dir 采样源必须为普通文件"
+    );
+    let dest = probe.join("probe");
+    fs::hard_link(&source, &dest)
+        .context("link_dir 硬链接预检失败，检查源文件权限，确保两个路径在同一可写挂载点")?;
+    fs::remove_file(dest).context("link_dir 清理测试链接失败")?;
+    Ok(())
+}
 pub fn compatible(source: &Files, target: &Files) -> bool {
     source.len() == target.len()
         && source

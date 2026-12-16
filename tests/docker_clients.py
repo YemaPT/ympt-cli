@@ -147,7 +147,6 @@ class Clients(DockerHarness):
         self.until(lambda: tasks()[it.H]["progress"] == 1)
         self.add()
         self.until(lambda: it.TARGET in tasks())
-        rpc("torrents/recheck", {"hashes": it.TARGET})
         self.until(lambda: tasks()[it.TARGET]["state"] in ["pausedUP", "stoppedUP"])
         self.assertEqual(set(tasks()), {it.H, it.TARGET})
         for h, t in tasks().items():
@@ -222,7 +221,6 @@ class Clients(DockerHarness):
         self.mount("state")
         self.add()
         self.until(lambda: it.TARGET in tasks())
-        rpc("core.force_recheck", [it.TARGET])
         self.until(
             lambda: (
                 tasks()[it.TARGET]["is_finished"]

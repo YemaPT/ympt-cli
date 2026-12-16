@@ -212,9 +212,7 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                         }
                         Err(e) => return Err(e),
                     };
-                    let mut triggered = std::mem::take(&mut queued);
-                    triggered.sort_unstable();
-                    triggered.dedup();
+                    let triggered = std::mem::take(&mut queued);
                     // A targeted refresh bypasses negative cache without refreshing the whole library.
                     let mut batches = Vec::new();
                     if full {

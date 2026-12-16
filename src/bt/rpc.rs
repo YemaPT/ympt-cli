@@ -137,7 +137,7 @@ impl Bt<'_> {
         self.tr("torrent-set", set)?;
         if a.update {
             self.tr("torrent-reannounce", json!({"ids":[h]}))?;
-        } else if a.mismatch {
+        } else if a.recheck {
             self.tr("torrent-verify", json!({"ids":[h]}))?;
         } else if !a.paused {
             self.tr("torrent-start", json!({"ids":[h]}))?;
@@ -279,7 +279,7 @@ impl Bt<'_> {
                 result.as_str().is_some_and(|s| s.eq_ignore_ascii_case(h)),
                 "Deluge 未确认添加"
             );
-            if a.mismatch {
+            if a.recheck {
                 self.deluge("core.force_recheck", json!([[h]]))?;
             }
         }

@@ -38,6 +38,7 @@ seed:
     enable_cross_seed: true
     enable_takeover: false
     takeover_mode: update_tracker
+    replace_verify_timeout: 5m
     ignore_foreign_users: []
     only_takeover_users: []
     category: yemapt

@@ -62,6 +62,14 @@ impl<'a> Sessions<'a> {
         for b in &self.clients {
             b.preferences()?;
             let tasks = b.list(&[])?;
+            let probe =
+                b.c.seed
+                    .policy
+                    .link_dir
+                    .as_deref()
+                    .map(|dir| crate::links::probe_dir(b.c, dir))
+                    .transpose()
+                    .with_context(|| format!("{} 检查 link_dir 路径、映射与写权限", b.c.id))?;
             let mut sampled = 0;
             for t in tasks.iter().filter(|x| x.complete) {
                 if sampled == 3 {
@@ -77,8 +85,14 @@ impl<'a> Sessions<'a> {
                     }
                 }
                 b.trackers(t)?;
-                b.layout(t)?;
+                let files = b.layout(t)?;
+                if let Some(probe) = &probe {
+                    crate::links::probe_source(b.c, probe.path(), t, &files)?;
+                }
                 sampled += 1
+            }
+            if let Some(probe) = probe {
+                probe.close().context("link_dir 测试目录清理失败")?;
             }
             clients.push(json!({"client":b.c.id,"sampled":sampled,"tasks":tasks.len()}));
         }
@@ -191,9 +205,8 @@ fn scan(
         } else if args.tracker.is_none()
             && f.include_trackers.is_empty()
             && f.exclude_trackers.is_empty()
-            && bt.domains.is_empty()
         {
-            db.trackers(&c.id, &t.hash)?
+            db.trackers(&c.id, &t.hash, bt.domains)?
         } else {
             None
         };
@@ -237,7 +250,7 @@ fn scan(
                 if ph.is_none() {
                     db.put_local(&t.hash, &p, t.size, t.files.len())?
                 }
-                if trackers.is_none() && bt.domains.is_empty() {
+                if trackers.is_none() {
                     db.put_trackers(&c.id, &t.hash, &urls, bt.domains)?
                 }
                 t.trackers = urls;

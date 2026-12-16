@@ -33,13 +33,14 @@ ympt seed --mode cross-seed --limit 1 -y
 | `ympt seed check --filter actionable` | 只读盘点，也支持 all、cross-seed、takeover、seeding、unindexed、mismatch、incomplete |
 | `ympt seed -n --tracker mteam` | 预演。只读客户端下载器状态和元数据，查询收录情况 |
 | `ympt seed --mode takeover -y` | 仅处理符合保护策略的异号任务 |
+| `ympt cache links` | 只读盘点所有已启用下载器均未报告的硬链接候选目录 |
 | `ympt cache` | 查看三级缓存、条目过期统计、数据库体积和历史记录数 |
 | `ympt cache clear` | 删除过期及长期未见记录、按容量淘汰并执行 VACUUM |
 | `ympt cache clear --pt-miss` | 仅清理未收录记录。`--pt` 清理所有站点查询，`--all` 清理三级缓存，均保留历史 |
 | `ympt daemon --once-now` | 前台常驻，立即运行一次已启用任务，随后按配置调度 |
 | `ympt completions bash` | 输出补全脚本，支持 bash、zsh、fish、powershell 和 elvish |
 | `ympt man` | 输出可保存为 ympt.1 的手册 |
-| `ympt upgrade --check` | 查看 GitHub Release 版本和更新说明，不修改可执行文件 |
+| `ympt upgrade --check` | 检查版本并尝试获取更新说明，不修改可执行文件。已签名正式版仅用 GitHub API 补充同标签说明，获取失败时 `notes` 为空 |
 
 ## 预演、归属和文件安全
 
@@ -48,7 +49,7 @@ ympt seed --mode cross-seed --limit 1 -y
 3. `seed check` 和 `--dry-run` 不申请下载凭证，不从站点下载种子，不更改下载器。两者允许更新本地缓存。预演仅使用本地缓存判断目标布局，缓存缺失时显示 `pending`。正式执行时校验并缓存目标布局，后续对同一 ID 可报告 `matched` 或 `mismatch`。
 4. 写入前校验 Bencode、分片长度、数量、摘要、Tracker 用户和种子 ID，并重新读取源任务状态及真实文件树。源任务不完整、校验中、异常或目录改变时不注入。`only_completed: false` 只扩大盘点范围。`skip_checking: always` 仍受完种和布局门禁约束。
 5. 布局不同可选择 `skip`、`recheck_paused` 或 `auto_rename`。另可配置四款客户端通用的 [`link_dir` 硬链接](docs/advanced.md)。内置改名仅在 qBittorrent 上使用，先暂停添加，再改目录或文件名并重校验。如果未及时确认完整，保留暂停状态，需核验后手动恢复。其他客户端按暂停校验处理。
-6. 同哈希接管原地更新 Tracker。rTorrent 先插入并确认新地址生效，再禁用旧地址。默认 `update_tracker` 遇到不同哈希会保留旧任务。显式选择 `replace` 时，先暂停添加不同哈希的新任务，核对完种状态、目录、文件和归属，再移除原任务且保留文件。校验尚未完成或响应不确定时，两项任务可能同时保留。核实后手动处理，避免重复删除。
+6. 同哈希接管原地更新 Tracker。rTorrent 先插入并确认新地址生效，再禁用旧地址。默认 `update_tracker` 遇到不同哈希会保留旧任务。显式选择 `replace` 时，暂停添加新任务并请求客户端校验。核对新旧任务的完种状态、目录、文件和 Tracker 后，若 `add_paused: false`，还会启动新任务并确认进入做种或排队状态，最后才移除旧任务且保留文件。`seed.policy.replace_verify_timeout` 默认 5 分钟，最大 24 小时，大文件可调长。校验尚未完成或响应不确定时，两项任务可能同时保留。核实后手动处理，避免重复删除。
 
 ```yaml
 yemapt:

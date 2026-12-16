@@ -124,6 +124,8 @@ seed:
     # 同哈希始终原地更新，update_tracker 遇到不同哈希会跳过。
     # replace 允许不同哈希，先暂停添加，确认目标完种且归属、目录和文件一致后才移除旧任务。
     takeover_mode: update_tracker
+    # 等待异哈希接管校验和启动，超过期限保留旧任务。大文件可调长，最长 24h。
+    replace_verify_timeout: 5m
     # 可选。仅跨站布局不一致时使用。目录需预先创建，使用下载器路径。
     # link_dir: /downloads/ympt-links
     # [可选] 异号保护白名单：列表中的 YemaPT 用户 ID 不会被接管（适合家庭共用 NAS 保护家人保种账号）

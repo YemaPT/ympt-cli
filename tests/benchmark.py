@@ -11,13 +11,16 @@ import integration
 
 class WarmCache(integration.TestCLI):
     def test_warm(self):
+        domains = ["tracker.example.org"]
+        self.cfg["yemapt"]["tracker_domains"] = domains
+        self.write()
         count = 10_000
         ids = [f"{i:040x}" for i in range(1, count + 1)]
         self.s.tasks = [integration.task(h) for h in ids]
         self.cli("cache")
         now = int(time.time() * 1000)
         expiry = now + 3600_000
-        trackers = json.dumps(["https://example.org/"])
+        trackers = json.dumps({"domains": domains, "urls": ["https://example.org/"]})
         with closing(sqlite3.connect(self.home / "data.db")) as db, db:
             db.executemany(
                 "INSERT INTO local_pieces_cache VALUES(?,?,1024,1,?,?)",

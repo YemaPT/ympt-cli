@@ -74,6 +74,8 @@ pub struct Init {
 }
 #[derive(Subcommand)]
 pub enum CacheCmd {
+    /// 只读列出所有启用下载器都未报告的硬链接候选目录
+    Links,
     /// 默认清理过期与孤儿记录并整理数据库
     #[command(group(clap::ArgGroup::new("scope").args(["all","pt","pt_miss"])))]
     Clear {

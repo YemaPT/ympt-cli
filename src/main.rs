@@ -74,6 +74,7 @@ struct Logger {
     color: bool,
     max: usize,
     date: String,
+    file: Option<File>,
     config: PathBuf,
 }
 static LOGGER: Mutex<Option<Logger>> = Mutex::new(None);
@@ -109,6 +110,7 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
         color: cli.color == "always" || cli.color == "auto" && std::io::stderr().is_terminal(),
         max: l.map_or(14, |x| x.max_files),
         date: String::new(),
+        file: None,
         config: path.into(),
     });
     Ok(())
@@ -146,13 +148,14 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     }
     if let Some(dir) = &l.dir {
         let date = now.format("%Y-%m-%d").to_string();
-        let file = dir.join(format!("ympt.{date}.log"));
-        if let Ok(mut out) = OpenOptions::new().create(true).append(true).open(&file) {
-            let _ = writeln!(out, "{line}");
-        } else {
-            eprintln!("日志写入失败 {}", file.display())
+        if l.date != date || l.file.is_none() {
+            l.file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(format!("ympt.{date}.log")))
+                .ok();
         }
-        if l.date != date {
+        if l.date != date && l.file.is_some() {
             l.date = date;
             let mut files = fs::read_dir(dir)
                 .into_iter()
@@ -171,6 +174,14 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
             for f in files.iter().take(files.len().saturating_sub(l.max)) {
                 let _ = fs::remove_file(f);
             }
+        }
+        if !l
+            .file
+            .as_mut()
+            .is_some_and(|out| writeln!(out, "{line}").is_ok())
+        {
+            l.file = None;
+            eprintln!("日志写入失败 {}", dir.display());
         }
     }
 }
@@ -270,9 +281,11 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
         let widths: [usize; 7] =
             std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24));
         let tty = std::io::stdout().is_terminal();
-        let columns = std::env::var("COLUMNS")
-            .ok()
-            .and_then(|s| s.parse::<usize>().ok())
+        let columns = dialoguer::console::Term::stdout()
+            .size_checked()
+            .map(|(_, width)| usize::from(width))
+            .filter(|width| *width > 0)
+            .or_else(|| std::env::var("COLUMNS").ok()?.parse().ok())
             .unwrap_or(120);
         let name_width = columns
             .saturating_sub(widths[..6].iter().sum::<usize>() + 12)
@@ -411,6 +424,12 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
             ..
         } => {
             *code = 2;
+            if c.yemapt.tracker_domains.is_empty() && !domain::is_site(&c.yemapt.host, &[]) {
+                log(
+                    "warn",
+                    "自定义 API 地址不会自动成为可信 Tracker，如有需要请显式配置 yemapt.tracker_domains",
+                );
+            }
             if !*offline {
                 c.require(client)?;
             }
@@ -466,6 +485,9 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
             }
             result
         }
+        Command::Cache {
+            action: Some(CacheCmd::Links),
+        } => links::audit(&c)?,
         Command::Cache { action } => {
             let db = Db::open(&home, &c.cache)?;
             if let Some(CacheCmd::Clear { all, pt, pt_miss }) = action {

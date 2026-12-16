@@ -1,12 +1,12 @@
 use crate::{config::Daemon, domain::valid_hash};
 use anyhow::{Context, Result, ensure};
 use std::{
+    collections::BTreeSet,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
-        mpsc::{Receiver, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -15,9 +15,34 @@ use subtle::ConstantTimeEq;
 
 pub struct Hooks {
     stop: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<()>>,
-    queue: Receiver<String>,
+    workers: Vec<thread::JoinHandle<()>>,
+    queue: Arc<Mutex<Queue>>,
 }
+
+struct Queue {
+    pending: BTreeSet<String>,
+    window: Instant,
+    requests: usize,
+}
+
+impl Queue {
+    fn push(&mut self, hash: String) -> &'static str {
+        if self.window.elapsed() >= Duration::from_secs(1) {
+            self.requests = 0;
+            self.window = Instant::now();
+        }
+        if self.requests >= 64 {
+            return "429 Too Many Requests";
+        }
+        self.requests += 1;
+        if self.pending.len() >= 2048 && !self.pending.contains(&hash) {
+            return "503 Service Unavailable";
+        }
+        self.pending.insert(hash);
+        "202 Accepted"
+    }
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Event {
@@ -72,8 +97,12 @@ fn receive(stream: &mut TcpStream, token: &str) -> Result<Option<String>> {
         if used < start + len {
             continue;
         }
-        ensure!(used == start + len, "多余内容");
-        let event: Event = serde_json::from_slice(&buf[start..used])?;
+        let end = start + len;
+        ensure!(
+            buf[end..used].iter().all(u8::is_ascii_whitespace),
+            "多余内容"
+        );
+        let event: Event = serde_json::from_slice(&buf[start..end])?;
         ensure!(valid_hash(&event.info_hash), "无效哈希");
         return Ok(Some(event.info_hash.to_ascii_lowercase()));
     }
@@ -85,68 +114,81 @@ impl Hooks {
             return Ok(None);
         };
         let token = format!("Bearer {}", d.token.as_deref().context("缺少 token")?);
-        let listener = socket.try_clone()?;
-        listener.set_nonblocking(true)?;
-        let (tx, queue) = sync_channel(128);
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
-        let handle = thread::Builder::new()
-            .name("webhook".into())
-            .spawn(move || {
-                let mut window = Instant::now();
-                let mut requests = 0;
-                while !flag.load(Ordering::Relaxed) {
-                    let Ok((mut socket, _)) = listener.accept() else {
-                        thread::sleep(Duration::from_millis(40));
-                        continue;
-                    };
-                    if socket
-                        .set_write_timeout(Some(Duration::from_secs(1)))
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    if window.elapsed() >= Duration::from_secs(1) {
-                        requests = 0;
-                        window = Instant::now()
-                    }
-                    requests += 1;
-                    let status = if requests > 16 {
-                        "429 Too Many Requests"
-                    } else {
-                        match receive(&mut socket, &token) {
-                            Ok(Some(hash)) => {
-                                if tx.try_send(hash).is_ok() {
-                                    "202 Accepted"
-                                } else {
-                                    "503 Service Unavailable"
-                                }
-                            }
+        socket.set_nonblocking(true)?;
+        let mut hooks = Self {
+            workers: Vec::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            queue: Arc::new(Mutex::new(Queue {
+                pending: BTreeSet::new(),
+                window: Instant::now(),
+                requests: 0,
+            })),
+        };
+        for i in 0..4 {
+            let flag = hooks.stop.clone();
+            let queue = hooks.queue.clone();
+            let listener = socket.try_clone()?;
+            let token = token.clone();
+            let worker = thread::Builder::new()
+                .name(format!("webhook-{i}"))
+                .spawn(move || {
+                    while !flag.load(Ordering::Relaxed) {
+                        let Ok((mut socket, _)) = listener.accept() else {
+                            thread::sleep(Duration::from_millis(40));
+                            continue;
+                        };
+                        if socket.set_nonblocking(false).is_err()
+                            || socket
+                                .set_write_timeout(Some(Duration::from_secs(1)))
+                                .is_err()
+                        {
+                            continue;
+                        }
+                        let status = match receive(&mut socket, &token) {
+                            Ok(Some(hash)) => queue
+                                .lock()
+                                .map_or("503 Service Unavailable", |mut q| q.push(hash)),
                             Ok(None) => "401 Unauthorized",
                             Err(_) => "400 Bad Request",
-                        }
-                    };
-                    let _ = write!(
-                        socket,
-                        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-                    );
-                }
-            })?;
-        Ok(Some(Self {
-            thread: Some(handle),
-            stop,
-            queue,
-        }))
+                        };
+                        let _ = write!(
+                            socket,
+                            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                        );
+                    }
+                })?;
+            hooks.workers.push(worker);
+        }
+        Ok(Some(hooks))
     }
     pub fn drain(&self) -> Vec<String> {
-        self.queue.try_iter().take(128).collect()
+        let Ok(mut queue) = self.queue.lock() else {
+            return Vec::new();
+        };
+        std::mem::take(&mut queue.pending).into_iter().collect()
     }
 }
 impl Drop for Hooks {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.thread.take() {
+        for handle in self.workers.drain(..) {
             let _ = handle.join();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn duplicate_events_do_not_fill_pending_queue() {
+    let mut queue = Queue {
+        pending: (0..2048).map(|i| format!("{i:040x}")).collect(),
+        window: Instant::now(),
+        requests: 0,
+    };
+    for _ in 0..63 {
+        assert_eq!(queue.push("0".repeat(40)), "202 Accepted");
+    }
+    assert_eq!(queue.pending.len(), 2048);
+    assert_eq!(queue.push("a".repeat(40)), "503 Service Unavailable");
+    assert_eq!(queue.push("0".repeat(40)), "429 Too Many Requests");
 }

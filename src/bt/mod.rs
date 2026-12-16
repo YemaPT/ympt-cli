@@ -57,6 +57,7 @@ pub struct Plan<'a> {
     pub paused: bool,
     pub skip: bool,
     pub mismatch: bool,
+    pub recheck: bool,
     pub dl: u64,
     pub update: bool,
 }
@@ -180,6 +181,92 @@ impl<'a> Bt<'a> {
         );
         Ok(files)
     }
+    fn confirm_replacement(&self, old: &Task, torrent: &Torrent, ids: &[String]) -> Result<()> {
+        use std::time::{Duration, Instant};
+        let p = &self.c.seed.policy;
+        let started = Instant::now();
+        let mut requested = false;
+        let mut interval = Duration::from_millis(250);
+        let h = &torrent.hash;
+        loop {
+            let remaining = p
+                .replace_verify_timeout
+                .duration()
+                .saturating_sub(started.elapsed());
+            ensure!(
+                !remaining.is_zero(),
+                "新任务校验或启动超时，保留原任务，请核对下载器"
+            );
+            crate::wait_before_next(remaining.min(interval))?;
+            interval = (interval * 2).min(Duration::from_secs(3));
+            let fresh = self.list(ids)?;
+            let source = fresh
+                .iter()
+                .find(|x| x.hash == old.hash)
+                .context("原任务已变化")?;
+            let target = fresh
+                .iter()
+                .find(|x| x.hash == *h)
+                .context("添加未确认，保留原任务")?;
+            ensure!(
+                source.complete && source.dir == old.dir && target.dir == old.dir,
+                "源任务状态或目录变化，保留原任务"
+            );
+            if !target.complete {
+                continue;
+            }
+            ensure!(
+                self.trackers(source)? == old.trackers
+                    && self.layout(source)? == old.files
+                    && self.layout(target)? == old.files
+                    && self.trackers(target)? == std::slice::from_ref(&torrent.announce),
+                "未能确认新旧任务布局或归属，保留原任务"
+            );
+            ensure!(
+                started.elapsed() < p.replace_verify_timeout.duration(),
+                "新任务确认超时，保留原任务"
+            );
+            if p.add_paused {
+                return Ok(());
+            }
+            if requested {
+                let active = match self.c.kind {
+                    Kind::Qbittorrent => matches!(
+                        target.state.as_str(),
+                        "uploading" | "stalledUP" | "queuedUP" | "forcedUP"
+                    ),
+                    Kind::Transmission => matches!(target.state.as_str(), "5" | "6"),
+                    Kind::Deluge => matches!(target.state.as_str(), "Seeding" | "Queued"),
+                    Kind::Rtorrent => self.xml("d.state", &[json!(h.to_uppercase())])? == 1,
+                };
+                if active {
+                    return Ok(());
+                }
+                continue;
+            }
+            match self.c.kind {
+                Kind::Qbittorrent => self.qb_post(
+                    if self.version >= 211 {
+                        "start"
+                    } else {
+                        "resume"
+                    },
+                    &[("hashes", h)],
+                )?,
+                Kind::Transmission => {
+                    self.tr("torrent-start", json!({"ids":[h]}))?;
+                }
+                Kind::Deluge => {
+                    self.deluge("core.resume_torrent", json!([[h]]))?;
+                }
+                Kind::Rtorrent => {
+                    self.xml("d.start", &[json!(h.to_uppercase())])?;
+                }
+            }
+            requested = true;
+            interval = Duration::from_millis(250);
+        }
+    }
     pub fn inject(&self, old: &Task, torrent: &Torrent, takeover: bool) -> Result<&'static str> {
         let p = &self.c.seed.policy;
         // Always re-read mutable client state immediately before any write.
@@ -238,13 +325,15 @@ impl<'a> Bt<'a> {
             return Ok("protected");
         }
         let (category, tags) = t.labels(p, takeover);
+        let recheck = replace || linked || mismatch;
         let plan = Plan {
             task: &t,
             torrent,
             category,
             tags,
-            paused: p.add_paused || mismatch || linked || replace,
-            skip: !linked && !mismatch && p.skip_checking != Skip::Never,
+            paused: p.add_paused || recheck,
+            skip: !recheck && p.skip_checking != Skip::Never,
+            recheck,
             mismatch,
             dl: if mismatch { 1024 } else { p.download_limit.0 },
             update,
@@ -256,26 +345,7 @@ impl<'a> Bt<'a> {
             Kind::Rtorrent => self.rt_apply(&plan)?,
         }
         if replace {
-            // A timed-out add may still commit. Never remove by a stale task snapshot.
-            let fresh = self.list(&ids)?;
-            let source = fresh
-                .iter()
-                .find(|x| x.hash == old.hash)
-                .context("原任务已变化")?;
-            let target = fresh
-                .iter()
-                .find(|x| x.hash == torrent.hash)
-                .context("添加未确认，保留原任务")?;
-            ensure!(
-                source.complete
-                    && source.dir == t.dir
-                    && self.trackers(source)? == t.trackers
-                    && target.complete
-                    && target.dir == t.dir
-                    && self.layout(target)? == t.files
-                    && self.trackers(target)? == [torrent.announce.clone()],
-                "未能确认新任务完种、路径或归属，保留原任务"
-            );
+            self.confirm_replacement(&t, torrent, &ids)?;
             match self.c.kind {
                 Kind::Qbittorrent => {
                     self.qb_post("delete", &[("hashes", &t.hash), ("deleteFiles", "false")])?

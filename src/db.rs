@@ -137,7 +137,7 @@ impl<'a> Db<'a> {
         }
         Ok(())
     }
-    pub fn trackers(&self, id: &str, h: &str) -> Result<Option<Vec<String>>> {
+    pub fn trackers(&self, id: &str, h: &str, domains: &[String]) -> Result<Option<Vec<String>>> {
         if !(self.c.enabled && self.c.client_trackers.enabled) {
             return Ok(None);
         }
@@ -149,7 +149,22 @@ impl<'a> Db<'a> {
             )?
             .query_row(params![id, h, now()], |r| r.get(0))
             .optional()?;
-        Ok(data.map(|s| serde_json::from_str(&s)).transpose()?)
+        let Some(data) = data else { return Ok(None) };
+        // Legacy entries were written only under the default domain policy.
+        if data.starts_with('[') {
+            return if domains.is_empty() {
+                Ok(Some(serde_json::from_str(&data)?))
+            } else {
+                Ok(None)
+            };
+        }
+        #[derive(serde::Deserialize)]
+        struct Entry {
+            domains: Vec<String>,
+            urls: Vec<String>,
+        }
+        let entry: Entry = serde_json::from_str(&data)?;
+        Ok((entry.domains == domains).then_some(entry.urls))
     }
     pub fn put_trackers(&self, id: &str, h: &str, t: &[String], domains: &[String]) -> Result<()> {
         if self.c.enabled && self.c.client_trackers.enabled {
@@ -176,7 +191,11 @@ impl<'a> Db<'a> {
                 .execute(params![
                     id,
                     h,
-                    serde_json::to_string(&sanitized)?,
+                    if domains.is_empty() {
+                        serde_json::to_string(&sanitized)?
+                    } else {
+                        json!({"domains":domains,"urls":sanitized}).to_string()
+                    },
                     now(),
                     expires(self.c.client_trackers.ttl)
                 ])?;

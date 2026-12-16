@@ -369,7 +369,7 @@ impl Bt<'_> {
             std::thread::sleep(Duration::from_millis(100));
         }
         let complete = loaded.context("rTorrent 未确认添加")?;
-        if a.mismatch || (a.paused && complete != 1) {
+        if a.recheck || (a.paused && complete != 1) {
             self.xml("d.check_hash", &[h])?;
         }
         Ok(())

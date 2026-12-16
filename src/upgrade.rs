@@ -21,6 +21,17 @@ pub fn validate_channel(name: &str) -> Result<()> {
     Ok(())
 }
 
+fn release_notes(client: &reqwest::blocking::Client, base: &str, tag: &str) -> Option<Value> {
+    let request = client
+        .get(format!("{base}/tags/{tag}"))
+        .timeout(Duration::from_secs(4));
+    let metadata = http::send(request).ok()?.json().ok()?;
+    if metadata["tag_name"] != tag {
+        return None;
+    }
+    Some(json!(metadata["body"].as_str()?))
+}
+
 fn candidate(release: &Value, channel: Option<&str>) -> Option<Version> {
     if release["draft"] == true {
         return None;
@@ -140,6 +151,10 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         && a.channel.as_deref() != current.pre.as_str().split('.').next();
     let available = latest > current || switching;
     let mut result = json!({"current":current.to_string(),"target":tag,"notes":rel["body"],"updated":false,"available":available});
+    // Only display optional metadata. Versions and checksums come from the signed manifest.
+    if a.check && verified.is_some() {
+        result["notes"] = release_notes(&client, &base, tag).unwrap_or(Value::Null);
+    }
     if a.check || (!a.force && !available && a.version.is_none()) {
         return Ok(result);
     }
@@ -288,5 +303,38 @@ trusted comment: ympt v1.0.0
 UcU7ExFfg48dWzk2OJumcLYkf9EnVcop8Qly9sP9QXSXS4mPtcWuJfjnOPedxHjw2s9ovQJECOcPjJxNR0NRAw=="#;
     assert_eq!(verify_manifest(key, b"# ympt v1.0.0\n", sig)?.0, "v1.0.0");
     assert!(verify_manifest(key, b"# ympt v2.0.0\n", sig).is_err());
+    Ok(())
+}
+
+#[test]
+fn optional_notes_match_verified_tag() -> Result<()> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let server = std::thread::spawn(move || -> Result<()> {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let mut buf = [0; 4096];
+            let _ = stream.read(&mut buf)?;
+            let body = r#"{"tag_name":"v1.0.0","body":"changes"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )?;
+        }
+        Ok(())
+    });
+    let client = http::builder(Duration::from_secs(3)).no_proxy().build()?;
+    assert_eq!(
+        release_notes(&client, &url, "v1.0.0"),
+        Some(json!("changes"))
+    );
+    assert_eq!(release_notes(&client, &url, "v2.0.0"), None);
+    server
+        .join()
+        .map_err(|_| anyhow::anyhow!("test server failed"))??;
+    assert_eq!(release_notes(&client, &url, "v1.0.0"), None);
     Ok(())
 }

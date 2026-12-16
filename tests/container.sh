@@ -25,8 +25,10 @@ cache_clear() {
     docker run --rm --network none --user "$(id -u):$(id -g)" \
         -e TZ=Asia/Shanghai -v "$work/state:/root/.ympt" "$tag" --json -v cache clear
 }
-cache_clear >/dev/null 2>"$work/time"
-grep -q '+08:00' "$work/time"
+if ! cache_clear >/dev/null 2>"$work/time" || ! grep -q '+08:00' "$work/time"; then
+    cat "$work/time" >&2
+    exit 1
+fi
 python3 - "$work/state/data.db" <<'PYTHON'
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:

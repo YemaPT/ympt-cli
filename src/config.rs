@@ -307,6 +307,7 @@ pub struct Policy {
     pub enable_cross_seed: bool,
     pub enable_takeover: bool,
     pub takeover_mode: Takeover,
+    pub replace_verify_timeout: Time,
     pub ignore_foreign_users: Vec<String>,
     pub only_takeover_users: Vec<String>,
     pub category: String,
@@ -728,6 +729,8 @@ impl Config {
                 "yemapt.tracker_domains 需要精确主机名"
             );
         }
+        s.tracker_domains.sort_unstable();
+        s.tracker_domains.dedup();
         ensure!(valid_url(&s.host), "yemapt.host 需要 HTTP(S) 地址");
         ensure!(
             (1..=100).contains(&s.batch_size),
@@ -761,6 +764,10 @@ impl Config {
                     .context("自定义 headers 名称无效")?;
                 reqwest::header::HeaderValue::from_str(value).context("自定义 headers 值无效")?;
             }
+            ensure!(
+                (1..=86_400_000).contains(&c.seed.policy.replace_verify_timeout.0),
+                "replace_verify_timeout 需要大于 0 且不超过 24h"
+            );
             if let Some(dir) = &c.seed.policy.link_dir {
                 ensure!(
                     Path::new(dir).is_absolute()

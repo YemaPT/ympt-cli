@@ -49,7 +49,7 @@ def announce(uid, tid=123):
     return "https://tracker.yemapt.org/announce?uid=" + signed
 
 
-def torrent(source, uid=42, name="sample.dat", sha=SHA):
+def torrent(source, uid=42, name="sample.dat", sha=SHA, tracker=None):
     info = {
         "length": len(PAYLOAD),
         "name": name,
@@ -60,7 +60,7 @@ def torrent(source, uid=42, name="sample.dat", sha=SHA):
     info["piece length"] = 16384
     url = announce(uid) if source == "ympt" else "http://127.0.0.1:1/announce"
     return hashlib.sha1(encode(info)).hexdigest(), encode(
-        {"info": info, "announce": url}
+        {"info": info, "announce": tracker or url}
     )
 
 
@@ -111,6 +111,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         h = q.get("hash", [""])[0]
         s.calls[op] += 1
         s.requests.append((op, body, q))
+        if op == "announce":
+            return self.reply(encode({"interval": 1800, "peers": b""}))
         if url.path.startswith("/openApi/"):
             if self.headers.get("Authorization") != SECRET or s.bad_key:
                 return self.reply(
@@ -160,7 +162,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(b"Forbidden", 403)
         if op == "webapiVersion":
             return self.reply(s.version)
+        if op in ("resume", "start"):
+            if getattr(s, "fail_start", False):
+                return self.reply(b"Fails.", 500)
+            s.tasks[-1]["state"] = "stalledUP"
+            return self.reply(b"Ok.")
         if op == "info":
+            if getattr(s, "checking", 0) and len(s.tasks) == 2:
+                s.checking -= 1
+                return self.reply(
+                    [s.tasks[0], task(TARGET, state="checkingUP", progress=0)]
+                )
             ids = q.get("hashes", [""])[0].split("|")
             return self.reply([t for t in s.tasks if not ids[0] or t["hash"] in ids])
         if op == "pieceHashes":
@@ -477,6 +489,19 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.s.calls["editTracker"], 1)
         self.assertEqual(self.s.calls["delete"], 0)
 
+    def replace_foreign(self):
+        self.cfg["seed"]["policy"].update(
+            takeover_mode="replace", add_paused=False, replace_verify_timeout="10s"
+        )
+        self.cfg["yemapt"]["tracker_domains"] = ["localhost"]
+        self.write()
+        local = self.url.replace("127.0.0.1", "localhost")
+        tracker = announce(42).replace("https://tracker.yemapt.org", local)
+        new, self.s.data = torrent("replacement", tracker=tracker)
+        r = self.cli("seed", "-y", "--no-cache", "--mode", "takeover")
+        self.assertEqual(r["summary"]["taken_over"], 1, r)
+        return new
+
     def test_replace_and_validation(self):
         self.s.version = b"2.10.4"
         self.s.tasks = [task(TARGET)]
@@ -525,6 +550,34 @@ class TestCLI(unittest.TestCase):
             b"deleteFiles=false",
             next(b for op, b, _ in self.s.requests if op == "delete"),
         )
+
+    def test_replacement_waits_and_confirms_start(self):
+        self.s.trackers[H] = announce(77)
+        self.cfg["seed"]["policy"].update(
+            takeover_mode="replace", add_paused=False, replace_verify_timeout="4s"
+        )
+        self.write()
+        self.s.checking = 2
+        self.cli("seed", "-y")
+        ops = [
+            op for op, _, _ in self.s.requests if op in ("recheck", "start", "delete")
+        ]
+        self.assertEqual(ops, ["recheck", "start", "delete"])
+        self.assertEqual(self.s.tasks[0]["state"], "stalledUP")
+
+    def test_replacement_timeout_and_start_failure(self):
+        self.s.trackers[H] = announce(77)
+        for delay in (10, 0):
+            self.s.tasks = [task()]
+            self.s.checking = delay
+            self.s.fail_start = True
+            self.cfg["seed"]["policy"].update(
+                takeover_mode="replace", add_paused=False, replace_verify_timeout="1s"
+            )
+            self.write()
+            self.cli("seed", "-y", "--no-cache", code=3)
+            self.assertEqual(self.s.calls["delete"], 0)
+            self.assertEqual(self.s.calls["start"], int(not delay))
 
     def test_v2_mixed_list(self):
         self.s.tasks.append(task("a" * 64))
@@ -607,10 +660,41 @@ class TestCLI(unittest.TestCase):
             "tracker.yemapt.org", "tracker.example.org"
         )
         self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "seeding")
+        calls = self.s.calls["trackers"]
+        self.cfg["yemapt"]["tracker_domains"].append("TRACKER.EXAMPLE.ORG")
+        self.write()
+        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "seeding")
+        self.assertEqual(self.s.calls["trackers"], calls)
+        self.cfg["yemapt"]["tracker_domains"] = []
+        self.write()
+        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "cross-seed")
+        self.assertGreater(self.s.calls["trackers"], calls)
+        self.cfg["yemapt"]["tracker_domains"] = ["tracker.example.org"]
+        self.write()
         self.s.trackers[H] = self.s.trackers[H].replace(
             "example.org", "example.org.invalid"
         )
         self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "cross-seed")
+
+    @unittest.skipUnless(Path("/dev/shm").is_dir(), "requires a second mount")
+    def test_link_preflight_rejects_cross_device(self):
+        root = self.home.resolve()
+        if root.stat().st_dev == Path("/dev/shm").stat().st_dev:
+            self.skipTest("same filesystem")
+        source = root / self.s.filename
+        source.write_bytes(PAYLOAD)
+        with tempfile.TemporaryDirectory(dir="/dev/shm") as dest:
+            self.cfg["clients"][0]["data_path_mappings"] = [
+                {"from": "/tmp/data", "to": str(root)},
+                {"from": "/links", "to": dest},
+            ]
+            self.cfg["seed"]["policy"]["link_dir"] = "/links"
+            self.write()
+            self.cli("config", "check", "--offline")
+            self.cli("config", "check", code=1)
+            self.assertIn("link_dir", self.stderr)
+            self.assertFalse(list(Path(dest).iterdir()))
+            self.assertEqual(source.read_bytes(), PAYLOAD)
 
     @unittest.skipUnless(os.name == "posix", "POSIX links")
     def test_verified_hardlinks(self):
@@ -631,18 +715,37 @@ class TestCLI(unittest.TestCase):
         self.assertFalse(list(links.iterdir()))
         source.unlink()
         source.symlink_to(self.path)
+        self.cli("config", "check", code=1)
+        self.assertFalse(list(links.iterdir()))
         self.cli("seed", "-y", code=3)
         self.assertFalse(self.s.calls["add"])
         source.unlink()
         source.write_bytes(PAYLOAD)
+        self.cli("config", "check")
+        self.assertFalse(list(links.iterdir()))
         result = self.cli("seed", "-y")
         self.assertEqual(result["summary"]["added"], 1)
         self.assertTrue(source.samefile(links / TARGET / "sample.dat"))
+        (links / "ignore").mkdir()
+        (links / ("f" * 40)).symlink_to(root)
+        self.assertEqual(self.cli("cache", "links"), {"scanned": 1, "candidates": []})
         body = next(b for op, b, _ in self.s.requests if op == "add")
         self.assertIn(f"/tmp/data/links/{TARGET}".encode(), body)
         self.assertIn(b'name="stopped"\r\n\r\ntrue', body)
         self.assertFalse(self.s.calls["renameFile"])
+        self.assertEqual(self.s.calls["recheck"], 1)
         self.s.tasks = [task()]
+        self.assertEqual(
+            self.cli("cache", "links")["candidates"], [str(links / TARGET)]
+        )
+        self.cfg["clients"].append(
+            {"type": "qbittorrent", "id": "offline", "url": "http://127.0.0.1:1"}
+        )
+        self.write()
+        self.cli("cache", "links", code=1)
+        self.cfg["clients"].pop()
+        self.write()
+        self.assertTrue(source.samefile(links / TARGET / "sample.dat"))
         self.cli("seed", "-y", code=3)
         self.assertEqual(source.read_bytes(), PAYLOAD)
 
@@ -700,7 +803,14 @@ class TestCLI(unittest.TestCase):
         ) as proc:
             try:
                 self.until((self.home / "healthy").exists)
-                self.assertEqual(post("incorrect", H), 401)
+                with socket.create_connection(
+                    ("127.0.0.1", int(address.split(":")[1])), timeout=2
+                ):
+                    start = time.monotonic()
+                    self.assertEqual(post("incorrect", H), 401)
+                    self.assertLess(time.monotonic() - start, 1.5)
+                for _ in range(18):
+                    self.assertEqual(post("incorrect", H), 401)
                 self.assertEqual(post(token, "bad"), 400)
                 self.assertFalse(self.s.calls["add"])
                 self.assertEqual(post(token, H), 202)
@@ -1025,6 +1135,18 @@ class TestCLI(unittest.TestCase):
                 )
                 self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
 
+            rpc(
+                "torrent-set",
+                ids=[TARGET],
+                trackerReplace=[tr_target()["trackers"][0]["id"], announce(77)],
+            )
+            new = self.replace_foreign()
+            rows = {t["hashString"]: t for t in torrents()}
+            self.assertEqual(set(rows), {new, H})
+            self.assertIn(rows[new]["status"], (5, 6))
+            self.assertEqual(rows[new]["percentDone"], 1)
+            self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
+
     @contextlib.contextmanager
     def rtorrent(self):
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -1114,6 +1236,20 @@ class TestCLI(unittest.TestCase):
             trackers = rpc("t.multicall", TARGET.upper(), "", "t.url=", "t.is_enabled=")
             self.assertIn([announce(42), 1], trackers)
             self.assertIn([announce(77), 0], trackers)
+            self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
+
+            rpc("d.erase", TARGET.upper())
+            self.until(lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 1)
+            old, legacy = torrent("legacy", tracker=announce(77))
+            Path(tmp, "legacy.torrent").write_bytes(legacy)
+            rpc("load.normal", "", tmp + "/legacy.torrent")
+            self.until(lambda: len(rpc("d.multicall2", "", "main", "d.hash=")) == 2)
+            rpc("d.check_hash", old.upper())
+            self.until(lambda: rpc("d.complete", old.upper()) == 1)
+            new = self.replace_foreign()
+            self.assertEqual(rpc("d.state", new.upper()), 1)
+            self.assertEqual(rpc("d.complete", new.upper()), 1)
+            self.assertNotIn([old.upper()], rpc("d.multicall2", "", "main", "d.hash="))
             self.assertEqual(Path(tmp, "sample.dat").read_bytes(), PAYLOAD)
 
     def deluge_rpc(self, url):
@@ -1265,6 +1401,12 @@ class TestCLI(unittest.TestCase):
                     report["summary"]["taken_over"], 1, (mode, report, dl_target())
                 )
                 self.until(lambda: dl_target()["trackers"][0]["url"] == announce(42))
+            rpc("core.set_torrent_trackers", TARGET, [{"url": announce(77), "tier": 0}])
+            new = self.replace_foreign()
+            tasks = rpc("core.get_torrents_status", {}, ["progress", "state"])
+            self.assertEqual(set(tasks), {H, new})
+            self.assertIn(tasks[new]["state"], ("Seeding", "Queued"))
+            self.assertEqual(tasks[new]["progress"], 100)
             self.assertEqual((root / "sample.dat").read_bytes(), PAYLOAD)
 
     @unittest.skipUnless(
@@ -1354,8 +1496,27 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(set(torrents()), {H, TARGET})
                 self.assertEqual((self.home / "sample.dat").read_bytes(), PAYLOAD)
 
-            rpc("torrents/delete", {"hashes": TARGET, "deleteFiles": "false"})
+            rpc(
+                "torrents/editTracker",
+                {
+                    "hash": TARGET,
+                    "url": tracker(),
+                    "origUrl": tracker(),
+                    "newUrl": announce(77),
+                },
+            )
+            self.until(lambda: tracker() == announce(77))
+            new = self.replace_foreign()
             self.until(lambda: TARGET not in torrents())
+            self.assertEqual(torrents()[new]["progress"], 1)
+            self.assertIn(
+                torrents()[new]["state"],
+                ["uploading", "stalledUP", "queuedUP", "forcedUP"],
+            )
+            rpc("torrents/delete", {"hashes": new, "deleteFiles": "false"})
+            self.until(lambda: new not in torrents())
+            self.cfg["seed"]["policy"]["add_paused"] = True
+            self.write()
             renamed, self.s.data = torrent("ympt", name="other.dat")
             self.assertEqual(self.cli("seed", "-y", "--refresh")["summary"]["added"], 1)
             self.until(lambda: torrents()[renamed]["progress"] == 1)

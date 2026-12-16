@@ -236,8 +236,8 @@ impl Bt<'_> {
             );
         }
         self.wait_qb(h, true)?;
-        if a.mismatch {
-            let rename = p.layout_mismatch_policy == Mismatch::AutoRename;
+        if a.recheck {
+            let rename = a.mismatch && p.layout_mismatch_policy == Mismatch::AutoRename;
             if rename {
                 self.align(h, &a.task.files)?
             }
