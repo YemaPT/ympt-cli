@@ -6,7 +6,7 @@
 
 [![main Release](https://github.com/YemaPT/ympt-cli/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/YemaPT/ympt-cli/actions/workflows/release.yml?query=branch%3Amain)
 [![dev CI](https://github.com/YemaPT/ympt-cli/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/YemaPT/ympt-cli/actions/workflows/ci.yml?query=branch%3Adev)
-[![最新正式版](https://img.shields.io/github/v/release/YemaPT/ympt-cli?label=release)](https://github.com/YemaPT/ympt-cli/releases)
+[![最新稳定版](https://img.shields.io/github/v/release/YemaPT/ympt-cli?label=release)](https://github.com/YemaPT/ympt-cli/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/YemaPT/ympt-cli/total)](https://github.com/YemaPT/ympt-cli/releases)
 [![Docker GHCR](https://img.shields.io/badge/Docker-GHCR-1669a8?logo=docker&logoColor=white)](https://github.com/orgs/YemaPT/packages/container/package/ympt-cli)
 [![Rust 1.89+](https://img.shields.io/badge/Rust-1.89%2B-93431f?logo=rust)](CONTRIBUTING.md)
@@ -18,7 +18,7 @@
 
 ## 一键安装
 
-以下命令安装 [最新正式版](https://github.com/YemaPT/ympt-cli/releases/latest)。脚本从 GitHub 下载对应架构的压缩包，核验 SHA-256 和程序版本后替换旧程序。试用预览版请使用对应 [Release](https://github.com/YemaPT/ympt-cli/releases) 中的命令。
+以下命令安装 [最新稳定版](https://github.com/YemaPT/ympt-cli/releases/latest)。脚本从 GitHub 下载对应架构的压缩包，核验 SHA-256 和程序版本后替换旧程序。
 
 **Linux / macOS (Bash / Zsh)**
 

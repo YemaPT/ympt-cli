@@ -10,7 +10,7 @@ Find matches on YemaPT for completed torrents across qBittorrent, Transmission, 
 
 ## One-command installation
 
-Install the [latest stable release](https://github.com/YemaPT/ympt-cli/releases/latest). The scripts download the matching archive from GitHub and check its SHA-256 and binary version before replacing the installed executable. For previews, use the commands on the corresponding release page.
+Install the [latest stable release](https://github.com/YemaPT/ympt-cli/releases/latest). The scripts download the matching archive from GitHub and check its SHA-256 and binary version before replacing the installed executable.
 
 **Linux / macOS (Bash / Zsh)**
 
@@ -24,7 +24,7 @@ ympt_sh=$(curl -fsSL --max-time 60 https://raw.githubusercontent.com/YemaPT/ympt
 & { $ErrorActionPreference = 'Stop'; $s = Invoke-RestMethod -TimeoutSec 60 "https://raw.githubusercontent.com/YemaPT/ympt-cli/main/install.ps1"; & ([scriptblock]::Create($s)) }
 ```
 
-On Linux and macOS, the installer adds `~/.local/bin` to your shell startup files if needed. If prompted, run the displayed command or open a new terminal. Verify with `ympt --version`. For Docker previews use `ghcr.io/yemapt/ympt-cli:dev`. For stable releases use `ghcr.io/yemapt/ympt-cli:latest` on linux/amd64 or linux/arm64.
+On Linux and macOS, the installer adds `~/.local/bin` to your shell startup files if needed. If prompted, run the displayed command or open a new terminal. Verify with `ympt --version`. For Docker use `ghcr.io/yemapt/ympt-cli:latest` on linux/amd64 or linux/arm64.
 
 ## First run
 
