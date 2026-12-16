@@ -21,8 +21,35 @@ def docs_only(paths):
     return all(
         ("/" not in p and p.lower().endswith((".md", ".rst")))
         or p.startswith((".github/ISSUE_TEMPLATE/", ".github/pull_request_template."))
-        or p.startswith("docs/")
-        and p.lower().endswith((".md", ".rst", ".txt", ".png", ".svg", ".jpg"))
+        or p
+        in {
+            ".github/workflows/pages.yml",
+            "docs/package.json",
+            "docs/package-lock.json",
+            "docs/.markdownlint-cli2.jsonc",
+            "ci/check_docs.py",
+            "ci/test_doc_examples.py",
+            "ci/terminal_demo.py",
+        }
+        or (
+            p.startswith("docs/")
+            and p.lower().endswith(
+                (
+                    ".md",
+                    ".rst",
+                    ".txt",
+                    ".png",
+                    ".svg",
+                    ".jpg",
+                    ".css",
+                    ".ts",
+                    ".mts",
+                    ".js",
+                    ".mjs",
+                    ".vue",
+                )
+            )
+        )
         for p in paths
     )
 

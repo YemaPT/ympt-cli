@@ -1,18 +1,41 @@
 """Package the seven smoke-tested artifacts and write the exact upload list."""
 
+import os
+import re
 import tarfile
 import zipfile
 from pathlib import Path
 
 DIST = Path("dist")
 SUPPORT = {
-    "README.md": Path("README.md"),
+    "docs/public/terminal.svg": Path("docs/public/terminal.svg"),
     "LICENSE": Path("LICENSE"),
     "man/man1/ympt.1": DIST / "extras/man/man1/ympt.1",
 }
 for shell in ("bash", "zsh", "fish", "powershell"):
     name = f"completions/ympt.{shell}"
     SUPPORT[name] = DIST / "extras" / name
+
+
+def prepare_readmes():
+    # Preserve offline links within the package. Pin repository-only files to the tag.
+    repo = os.environ["GITHUB_REPOSITORY"]
+    version = os.environ["VERSION"]
+    files = ("README.md", "README.en.md")
+
+    def rewrite(match):
+        target = match[1]
+        if target in SUPPORT or target in files or target.startswith("https://"):
+            return match[0]
+        if not Path(target).is_file():
+            raise ValueError(f"Broken README link: {target}")
+        return f"](https://github.com/{repo}/blob/v{version}/{target})"
+
+    for name in files:
+        text = Path(name).read_text(encoding="utf-8")
+        path = DIST / name
+        path.write_text(re.sub(r"\]\(([^)]+)\)", rewrite, text), encoding="utf-8")
+        SUPPORT[name] = path
 
 
 def package(binary, asset):
@@ -39,6 +62,7 @@ def package(binary, asset):
 
 
 if __name__ == "__main__":
+    prepare_readmes()
     for system, os_name in [("unknown-linux-musl", "linux"), ("apple-darwin", "macos")]:
         for arch, cpu in [("x86_64", "x64"), ("aarch64", "arm64")]:
             print(package(DIST / f"ympt-{arch}-{system}", f"{os_name}-{cpu}"))

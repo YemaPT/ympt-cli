@@ -7,6 +7,17 @@ on:
 permissions:
   contents: read
 jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: make docs
   security:
     name: security (${{ matrix.tool }})
     runs-on: ubuntu-24.04
@@ -64,6 +75,7 @@ jobs:
         run: python tests/integration.py -v
       - if: runner.os == 'Linux'
         run: |
+          python ci/test_doc_examples.py
           /usr/bin/python3 tests/integration.py -v
           /usr/bin/python3 tests/live_offline.py -v
           python -m pip install --retries 3 --timeout 30 asyncssh pyftpdlib pyopenssl pexpect
@@ -101,7 +113,7 @@ jobs:
 
   gate:
     name: ympt-ci-required
-    needs: [security, test, docker]
+    needs: [security, test, docker, docs]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -109,10 +121,12 @@ jobs:
     steps:
       - name: Require every test and security check
         env:
+          DOCS: ${{ needs.docs.result }}
           SECURITY: ${{ needs.security.result }}
           TESTS: ${{ needs.test.result }}
           DOCKER: ${{ needs.docker.result }}
         run: |
+          test "$DOCS" = success
           test "$SECURITY" = success
           test "$TESTS" = success
           test "$DOCKER" = success

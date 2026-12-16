@@ -78,9 +78,15 @@ class Workflow(unittest.TestCase):
         gate = ci.split("name: Require every test and security check")[1].split(
             "run: |"
         )[1]
-        env = dict(os.environ, SECURITY="success", TESTS="success", DOCKER="success")
+        env = dict(
+            os.environ,
+            DOCS="success",
+            SECURITY="success",
+            TESTS="success",
+            DOCKER="success",
+        )
         subprocess.run(["bash", "-ec", gate], env=env, check=True)
-        for job in ("SECURITY", "TESTS", "DOCKER"):
+        for job in ("DOCS", "SECURITY", "TESTS", "DOCKER"):
             for state in ("failure", "skipped", "cancelled"):
                 self.assertNotEqual(
                     subprocess.run(

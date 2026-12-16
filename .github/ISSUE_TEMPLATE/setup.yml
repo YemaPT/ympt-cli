@@ -1,0 +1,27 @@
+name: 安装与配置
+description: 安装、升级、连接下载器或容器挂载问题
+body:
+  - type: markdown
+    attributes:
+      value: "请先查看[排查指南](https://yemapt.github.io/ympt-cli/guide/faq.html)。不要提交密钥、真实路径、截图中的凭据或完整配置。安全问题请私下报告。"
+  - type: input
+    id: platform
+    attributes:
+      label: 版本、系统、架构与安装方式
+      placeholder: 预览标签 / Linux ARM64 / Docker Compose
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: 部署关系和复现步骤
+      description: 请说明下载器及 ympt 在宿主机、容器还是远程服务器。路径请改为虚构示例。
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: 脱敏后的错误和预期行为
+      description: 删除令牌、Tracker、域名、用户名和内网地址。请勿上传整个日志。
+    validations:
+      required: true

@@ -1,6 +1,6 @@
 # 辅种和调度配置
 
-以下片段合并到现有配置即可。所有可选功能都可独立启用。先运行 `ympt config check --offline` 和 `ympt seed check --json`。
+以下片段合并到现有配置即可。同名的 clients、daemon 或 yemapt 节点不要重复声明。所有可选功能都可独立启用。先运行 `ympt config check --offline` 和 `ympt seed check --json`。
 
 ## 硬链接
 

@@ -16,6 +16,12 @@ class VersionTests(unittest.TestCase):
                 [
                     "README.md",
                     "docs/a.md",
+                    "docs/.vitepress/config.mts",
+                    "docs/.vitepress/theme/site.css",
+                    "docs/package.json",
+                    "docs/package-lock.json",
+                    "docs/public/social.png",
+                    ".github/workflows/pages.yml",
                     "TESTING.md",
                     "README.zh.md",
                     ".github/ISSUE_TEMPLATE/bug.yml",
@@ -28,6 +34,8 @@ class VersionTests(unittest.TestCase):
             "install.sh",
             "examples/config.yaml",
             "docs/build.sh",
+            ".github/workflows/release.yml",
+            "ci/package.py",
             "Cargo.lock",
         ]:
             self.assertFalse(docs_only(["README.md", f]))

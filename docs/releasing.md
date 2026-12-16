@@ -18,7 +18,7 @@
 
 ## 仓库保护与 PR 审核
 
-首次推送前，先确认 [.github/CODEOWNERS](../.github/CODEOWNERS) 里的邮箱已绑定到拥有仓库写权限的 GitHub 账号。所有文件都要求代码所有者审核，包含测试、工作流、依赖和构建脚本。**默认规则没有绕过者。自己的 PR 需要另一位有写权限的代码所有者批准。** 单人维护时，先安排第二位可信审核人并将其账号追加到同一行，再启用这套规则。仅设置 Git 提交邮箱无法取得审核权限。
+首次推送前，先确认 [.github/CODEOWNERS](https://github.com/YemaPT/ympt-cli/blob/dev/.github/CODEOWNERS) 里的邮箱已绑定到拥有仓库写权限的 GitHub 账号。所有文件都要求代码所有者审核，包含测试、工作流、依赖和构建脚本。**默认规则没有绕过者。自己的 PR 需要另一位有写权限的代码所有者批准。** 单人维护时，先安排第二位可信审核人并将其账号追加到同一行，再启用这套规则。仅设置 Git 提交邮箱无法取得审核权限。
 
 在公开的 YemaPT/ympt-cli 已有 main 后，用具有仓库管理权限的账号登录 GitHub CLI。从可信的 main 检出目录执行。请勿在未审核的 PR 代码目录中运行管理脚本。
 
@@ -35,8 +35,8 @@ python3 ci/github_security.py --apply
 |---|---|
 | Actions → General | 外部贡献者的 Fork PR 均需批准才运行工作流。默认令牌只读，禁止 Actions 自行批准 PR |
 | Environments → live-test | 仅允许 main 分支，不能加入标签、其他分支或 PR 引用。仅在这里设置三项 Environment Secrets |
-| Rules → Rulesets | 使用 [ympt-main 规则](../.github/main-ruleset.json)。禁止强推和删除，要求 PR、代码所有者审核、最新推送由他人批准、解决全部讨论和更新到最新 main |
-| Required status checks | 选择来自 GitHub Actions 的 `ympt-ci-required`。安全检查、三系统测试矩阵和 Docker 测试都必须成功 |
+| Rules → Rulesets | 使用 [ympt-main 规则](https://github.com/YemaPT/ympt-cli/blob/dev/.github/main-ruleset.json)。禁止强推和删除，要求 PR、代码所有者审核、最新推送由他人批准、解决全部讨论和更新到最新 main |
+| Required status checks | 选择来自 GitHub Actions 的 `ympt-ci-required`。文档、安全检查、三系统测试矩阵和 Docker 测试都必须成功 |
 
 批准外部工作流运行和批准合并是两个独立操作。Fork PR 不接收真实账号密钥。普通 CI 没有引用 live-test。合并到 main 后，代码可能在真实测试中运行，审核时特别留意网络请求、日志、依赖变化和上传产物。真实测试默认不另设人工批准，以便主干自动发布。配置凭据后若 GitHub 未标记 main 为受保护分支，工作流在执行真实测试前失败。该标记只能判断是否存在保护，具体规则需用上述命令核对。
 
@@ -48,7 +48,7 @@ Ubuntu 24.04 运行器通过 `ci/apt-install.sh` 临时指定官方软件源和 
 
 ## 安全检查
 
-三项检查分别运行在独立的只读任务中，工具下载版本与 SHA-256 固定在 [ci/security.sh](../ci/security.sh)。本地已有对应工具时可以运行以下命令。
+三项检查分别运行在独立的只读任务中，工具下载版本与 SHA-256 固定在 [ci/security.sh](https://github.com/YemaPT/ympt-cli/blob/dev/ci/security.sh)。本地已有对应工具时可以运行以下命令。
 
 ```sh
 USE_LOCAL_TOOLS=1 bash ci/security.sh gitleaks
@@ -59,6 +59,10 @@ USE_LOCAL_TOOLS=1 bash ci/security.sh actionlint
 - Gitleaks 扫描当前提交的完整祖先历史及合并差异，包括已删除文件。启用默认规则和 YemaPT AuthKey 专用规则，输出脱敏。发现真实凭据应先撤销和轮换，再清理历史。
 - cargo audit 根据 RustSec 最新公告检查 Cargo.lock。已知漏洞阻止发布，停止维护等提示保留在日志中。没有忽略任何漏洞编号。
 - Actionlint 检查两个工作流。1.7.12 暂不认识并发队列字段，脚本先单独确认发布工作流存在精确的 `queue: max`，再将去掉该行的内容交给 Actionlint，其他诊断正常阻断。
+
+## 文档站部署
+
+预览期站点从 dev 发布。README、站点源码或构建配置变化时运行 Pages 工作流。GitHub Pages 的 Source 选择 GitHub Actions。构建任务只读仓库，部署任务仅上传静态文件，不使用站点凭据。项目路径是 /ympt-cli/。修改文档不生成 CLI 标签。
 
 ## 触发规则
 

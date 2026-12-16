@@ -28,3 +28,6 @@ dist/
 /fuzz/artifacts/
 /fuzz/corpus/
 *.minisign.key
+
+/docs/node_modules/
+/docs/.vitepress/cache/

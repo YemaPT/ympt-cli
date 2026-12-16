@@ -48,6 +48,8 @@ def notes(repo, version, channel, sha, previous):
     if previous == "v0.1.0-dev.3.g9eba2a2":
         body += "\n> dev.3 用户请用下方安装脚本覆盖一次。旧版自动升级只识别旧文件名。\n"
     body += f"""
+[使用手册](https://yemapt.github.io/ympt-cli/) · [迁移指南](https://yemapt.github.io/ympt-cli/guide/migration.html) · [本版本文档]({url}/tree/{tag}/docs)
+
 ## 安装与升级
 
 **Linux / macOS** · `.tar.gz`
