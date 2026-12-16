@@ -809,6 +809,21 @@ class TestCLI(unittest.TestCase):
                     start = time.monotonic()
                     self.assertEqual(post("incorrect", H), 401)
                     self.assertLess(time.monotonic() - start, 1.5)
+                # Send headers and body separately, as urllib can do on macOS.
+                with socket.create_connection(
+                    ("127.0.0.1", int(address.split(":")[1])), timeout=2
+                ) as split:
+                    split.sendall(
+                        b"POST /api/webhook HTTP/1.1\r\nHost: localhost\r\n"
+                        b"Authorization: Bearer incorrect\r\nContent-Length: 2\r\n\r\n"
+                    )
+                    split.settimeout(0.2)
+                    with self.assertRaises(socket.timeout):
+                        split.recv(1)
+                    split.settimeout(2)
+                    split.sendall(b"{}")
+                    with split.makefile("rb") as reply:
+                        self.assertTrue(reply.readline().startswith(b"HTTP/1.1 401 "))
                 for _ in range(18):
                     self.assertEqual(post("incorrect", H), 401)
                 self.assertEqual(post(token, "bad"), 400)
