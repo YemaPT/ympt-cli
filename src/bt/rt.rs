@@ -228,6 +228,10 @@ impl Bt<'_> {
                         .unwrap_or_default()
                         .into(),
                     size: row[4].as_u64().unwrap_or_default(),
+                    missing: row[5] == 0
+                        && row[6].as_u64().is_some_and(|n| n > 0)
+                        && row[7] == 0
+                        && row[11] == "",
                     complete: row[5] == 1 && row[6] == 0 && row[7] == 0 && row[11] == "",
                     state: row[11].as_str().unwrap_or_default().into(),
                     category: row[8].as_str().unwrap_or_default().into(),
@@ -370,7 +374,7 @@ impl Bt<'_> {
         }
         let complete = loaded.context("rTorrent 未确认添加")?;
         if a.recheck || (a.paused && complete != 1) {
-            self.xml("d.check_hash", &[h])?;
+            self.recheck(&a.torrent.hash)?;
         }
         Ok(())
     }

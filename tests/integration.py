@@ -102,6 +102,70 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             self.wfile.write(data)
 
+    def repair_rpc(self, op, body):
+        s = self.server
+        if op == "RPC2":
+            args, method = xmlrpc.client.loads(body)
+        else:
+            request = json.loads(body)
+            method = request["method"]
+            args = request.get("arguments", request.get("params"))
+        s.calls[method] += 1
+        s.rpc_calls.append((method, args))
+        if method in ("torrent-remove", "core.remove_torrent", "d.erase"):
+            s.tasks.pop()
+        def tracker(h):
+            return s.trackers.get(h, "http://127.0.0.1/announce")
+
+        if op == "rpc":
+            result = {}
+            if method == "session-get":
+                result = {"rpc-version": 17}
+            if method == "torrent-get":
+                result["torrents"] = [
+                    dict(name=t["name"], hashString=t["hash"], downloadDir=t["save_path"],
+                         torrentFile=t["hash"]+".torrent", status=0, error=0, labels=[],
+                         percentDone=t["progress"], leftUntilDone=t["amount_left"],
+                         totalSize=t["size"], trackers=[dict(announce=tracker(t["hash"]))],
+                         files=[dict(name=t["name"], length=t["size"],
+                                     bytesCompleted=t["size"]-t["amount_left"])])
+                    for t in s.tasks
+                ]
+            if method == "torrent-add":
+                result["torrent-added"] = {"hashString": TARGET}
+            return self.reply({"result": "success", "arguments": result})
+        if op == "json":
+            result = {"daemon.get_version": "2.1.1", "core.get_enabled_plugins": [],
+                      "core.add_torrent_file": TARGET}.get(method, True)
+            if method == "core.get_torrents_status":
+                result = {
+                    t["hash"]: dict(name=t["name"], save_path=t["save_path"], state="Paused",
+                                    total_size=t["size"], progress=100*t["progress"],
+                                    total_done=t["size"]-t["amount_left"],
+                                    is_finished=t["progress"] == 1,
+                                    files=[dict(path=t["name"], size=t["size"])],
+                                    trackers=[dict(url=tracker(t["hash"]))])
+                    for t in s.tasks
+                }
+            return self.reply({"result": result, "error": None, "id": 1})
+        rows = {t["hash"].upper(): [t["hash"].upper(), t["name"], t["save_path"], 0,
+                t["size"], int(t["progress"] == 1), t["amount_left"], 0, "",
+                t["hash"]+".torrent", 1, "", ""] for t in s.tasks}
+        result = 0
+        if method == "d.multicall2":
+            result = list(rows.values())
+        if method == "system.multicall":
+            h = args[0][0]["params"][0]
+            if args[0][0]["methodName"] == "f.multicall":
+                result = []
+                for key in rows:
+                    result.extend([[[["sample.dat", len(PAYLOAD)]]], [[[tracker(key.lower()), 1]]]])
+            elif h in rows:
+                result = [[v] for v in rows[h]]
+            else:
+                result = [{"faultCode": -503, "faultString": "info-hash not found"} for _ in args[0]]
+        return self.reply(xmlrpc.client.dumps((result,), methodresponse=True).encode())
+
     def do_POST(self):
         s = self.server
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -111,6 +175,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         h = q.get("hash", [""])[0]
         s.calls[op] += 1
         s.requests.append((op, body, q))
+        if hasattr(s, "rpc_calls") and op in ("rpc", "json", "RPC2"):
+            return self.repair_rpc(op, body)
         if op == "announce":
             return self.reply(encode({"interval": 1800, "peers": b""}))
         if url.path.startswith("/openApi/"):
@@ -162,12 +228,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(b"Forbidden", 403)
         if op == "webapiVersion":
             return self.reply(s.version)
+        if op == "recheck" and getattr(s, "repair", False):
+            if getattr(s, "fail_recheck", False):
+                return self.reply(b"Fails.", 500)
+            for t in s.tasks:
+                if t["hash"] == parse_qs(body.decode())["hashes"][0]:
+                    t.update(state="checkingUP", progress=0)
         if op in ("resume", "start"):
             if getattr(s, "fail_start", False):
                 return self.reply(b"Fails.", 500)
             s.tasks[-1]["state"] = "stalledUP"
             return self.reply(b"Ok.")
         if op == "info":
+            if getattr(s, "completed_before_removal", False) and s.calls["info"] == 3:
+                s.tasks[-1] = task(TARGET)
             if getattr(s, "checking", 0) and len(s.tasks) == 2:
                 s.checking -= 1
                 return self.reply(
@@ -430,6 +504,169 @@ class TestCLI(unittest.TestCase):
         self.cli("cache", "clear", "--all")
         self.assertEqual(self.cli("cache")["hits"], 0)
 
+    def test_seed_table_only_shows_actions_and_failures(self):
+        self.s.tasks.extend(
+            task(f"{i:040x}", name=f"pending-{i}", progress=0.1)
+            for i in range(1, 301)
+        )
+        for args in [("seed", "-n"), ("seed", "check")]:
+            self.assertNotIn("pending-300", self.cli(*args, json_out=False))
+            preview = self.cli(*args)
+            self.assertEqual(len(preview["items"]), 1)
+            self.assertTrue(preview["items"][0]["actionable"])
+            self.assertEqual(preview["summary"]["scanned"], 301)
+            self.assertEqual(len(self.cli(*args, "--filter", "all")["items"]), 301)
+        self.assertEqual(self.cli("seed", "-n", "--limit", "0")["items"], [])
+        self.cli("seed", "-y", "--filter", "takeover", code=2)
+        limited = self.cli("seed", "-y", "--limit", "0", json_out=False)
+        self.assertEqual(len(limited.splitlines()), 1)
+        self.assertIn("扫描 301  新增 0", limited)
+        self.s.fail_add = True
+        failed = self.cli("seed", "-y", code=3, json_out=False)
+        self.assertIn("failed", failed)
+        self.assertIn("sample.dat", failed)
+        self.assertNotIn("pending-", failed)
+        self.s.fail_add = False
+        output = self.cli("seed", "-y", json_out=False)
+        self.assertEqual(len(output.splitlines()), 3)
+        self.assertIn("added", output)
+        self.assertIn("扫描 301  新增 1", output)
+        self.assertNotIn("pending-", output)
+        unchanged = self.cli("seed", "-y", json_out=False)
+        self.assertEqual(len(unchanged.splitlines()), 1)
+        self.assertIn("扫描 302  新增 0", unchanged)
+        self.assertEqual(self.cli("seed", "-y")["items"], [])
+        self.assertEqual(len(self.cli("seed", "-y", "--filter", "all")["items"]), 301)
+
+    def repair_setup(self):
+        self.s.tasks = [task(), task(TARGET, state="stoppedDL", progress=.9, amount_left=100)]
+        self.s.trackers[TARGET] = announce(42)
+        self.s.repair = True
+        self.write()
+
+    def test_repair(self):
+        self.repair_setup()
+        args = ("seed", "repair", "--info-hash", TARGET)
+        item = self.cli(*args, "-n")["items"][0]
+        self.assertEqual(item["source_hash"], H)
+        self.assertTrue(item["actionable"])
+        self.assertFalse(self.s.calls["recheck"] + self.s.calls["delete"])
+        r = self.cli(*args, "-y")
+        self.assertEqual(r["summary"]["added"], 0)
+        self.assertEqual(r["items"][0]["result"], "recheck_requested")
+        writes = [(op, body) for op, body, _ in self.s.requests
+                  if op in ("delete", "recheck", "start", "resume", "stop", "pause", "add")]
+        self.assertEqual([x[0] for x in writes], ["delete", "recheck"])
+        self.assertEqual(parse_qs(writes[0][1].decode()), {"hashes": [TARGET], "deleteFiles": ["false"]})
+        self.assertEqual(parse_qs(writes[1][1].decode())["hashes"], [H])
+        self.assertEqual(self.s.requests[-1][0], "recheck")
+        self.assertEqual(self.s.tasks[0]["state"], "checkingUP")
+        self.assertFalse(self.s.queries or self.s.calls["download1"])
+        self.assertEqual(self.cli(*args, "-y")["items"], [])
+        # Only a separate seed invocation after client-side completion may add it.
+        self.s.tasks = [task()]
+        self.assertEqual(self.cli("seed", "--mode", "cross-seed", "-y")["summary"]["added"], 1)
+
+    def test_repair_table_only_shows_actions_and_failures(self):
+        self.repair_setup()
+        other = "a" * 40
+        self.s.tasks.append(task(other, name="unmatched", save_path="/other",
+                                 state="pausedDL", progress=0.5, amount_left=512))
+        self.s.trackers[other] = announce(42, 456)
+        args = ("seed", "repair")
+        preview = self.cli(*args, "-n", json_out=False)
+        self.assertNotIn("no_source", preview)
+        self.assertNotIn("unmatched", preview)
+        self.assertEqual([t["info_hash"] for t in self.cli(*args, "-n")["items"]], [TARGET])
+        self.assertIn("unmatched", self.cli(*args, "-n", "--filter", "all", json_out=False))
+        output = self.cli(*args, "-y", json_out=False)
+        self.assertIn("recheck_requested", output)
+        self.assertNotIn("unmatched", output)
+        self.assertIn("扫描 3", output)
+        self.assertEqual(len(self.cli(*args, "-y", json_out=False).splitlines()), 1)
+        self.assertEqual(self.cli(*args, "-y")["items"], [])
+        self.assertEqual(self.cli(*args, "-y", "--filter", "all")["items"][0]["result"], "no_source")
+        self.repair_setup()
+        self.s.fail_recheck = True
+        failed = self.cli(*args, "-y", code=3, json_out=False)
+        self.assertIn("failed", failed)
+        self.assertIn("sample.dat", failed)
+
+    def test_repair_batch_does_not_wait_for_checks(self):
+        self.repair_setup()
+        other, target = "a"*40, "b"*40
+        self.s.tasks.extend([task(other, save_path="/tmp/other"),
+                             task(target, save_path="/tmp/other", state="pausedDL",
+                                  progress=.8, amount_left=200)])
+        self.s.trackers[target] = announce(42, 456)
+        r = self.cli("seed", "repair", "-y")
+        self.assertEqual([x["result"] for x in r["items"]], ["recheck_requested"] * 2)
+        self.assertEqual([t["state"] for t in self.s.tasks], ["checkingUP"] * 2)
+        self.assertEqual(self.s.calls["recheck"], 2)
+        self.assertFalse(self.s.calls["download1"] + self.s.calls["add"])
+
+    def test_repair_rpc_clients(self):
+        for h, data in [(H, SOURCE), (TARGET, DATA)]:
+            (self.home / (h + ".torrent")).write_bytes(data)
+        for kind, path, remove, check, start, add in [
+            ("transmission", "", "torrent-remove", "torrent-verify", "torrent-start", "torrent-add"),
+            ("deluge", "", "core.remove_torrent", "core.force_recheck", "core.resume_torrent", "core.add_torrent_file"),
+            ("rtorrent", "/RPC2", "d.erase", "d.check_hash", "d.start", "load.raw"),
+        ]:
+            with self.subTest(kind=kind):
+                self.s.rpc_calls = []
+                self.cfg["clients"][0].update(type=kind, url=self.url+path,
+                    torrent_source={"mode": "local", "root": str(self.home)})
+                self.repair_setup()
+                r = self.cli("seed", "repair", "-y")
+                self.assertEqual(r["items"][0]["result"], "recheck_requested")
+                self.assertEqual(r["summary"]["added"], 0)
+                writes = [(k,v) for k,v in self.s.rpc_calls if k in (remove,check,start,add)]
+                self.assertEqual([k for k,_ in writes], [remove, check])
+                self.assertEqual(self.s.rpc_calls[-1][0], check)
+                self.assertIn(TARGET, str(writes[0][1]).lower())
+                if kind == "transmission":
+                    self.assertFalse(writes[0][1]["delete-local-data"])
+                if kind == "deluge":
+                    self.assertEqual(writes[0][1], [TARGET, False])
+                self.assertIn(H, str(writes[1][1]).lower())
+                self.assertFalse(self.s.queries or self.s.calls["download1"])
+
+    def test_repair_protection(self):
+        self.repair_setup()
+        args = ("seed", "repair", "-y", "--filter", "all")
+        source = self.s.tasks.pop(0)
+        self.assertEqual(self.cli(*args)["items"][0]["result"], "no_source")
+        self.s.tasks.extend([source, task("b"*40)])
+        self.assertEqual(self.cli(*args)["items"][0]["result"], "multiple_sources")
+        self.s.tasks.pop()
+        self.s.target_filename = "other.dat"
+        self.assertEqual(self.cli(*args)["items"][0]["result"], "no_source")
+        self.s.target_filename = "sample.dat"
+        self.s.hashes[H] = b"x"*20
+        self.assertEqual(self.cli(*args)["items"][0]["result"], "no_source")
+        self.s.hashes.clear()
+        self.s.trackers[TARGET] = announce(777)
+        self.assertEqual(self.cli(*args)["items"], [])
+        self.s.trackers[TARGET] = announce(42)
+        self.s.tasks[0]["state"] = "checkingDL"
+        self.assertEqual(self.cli(*args)["items"], [])
+        self.assertFalse(self.s.calls["delete"] + self.s.calls["add"])
+
+    def test_repair_rechecks_live_progress(self):
+        self.repair_setup()
+        self.s.completed_before_removal = True
+        self.cli("seed", "repair", "-y", code=3)
+        self.assertFalse(self.s.calls["delete"] + self.s.calls["recheck"])
+
+    def test_repair_recheck_failure(self):
+        self.repair_setup()
+        self.s.fail_recheck = True
+        r = self.cli("seed", "repair", "-y", code=3)
+        self.assertEqual(r["items"][0]["result"], "failed")
+        self.assertEqual([t["hash"] for t in self.s.tasks], [H])
+        self.assertFalse(self.s.calls["add"] + self.s.calls["start"])
+
     def test_qb(self):
         self.s.version = b"2.15.1"
         self.cli("config", "check")
@@ -458,7 +695,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(self.cli("seed", "-y", *hook)["summary"]["added"], 0)
         self.s.tasks[-1]["state"] = "checkingUP"
         self.assertEqual(
-            self.cli("seed", "-y", *hook)["items"][0]["result"], "target_incomplete"
+            self.cli("seed", "-y", "--filter", "all", *hook)["items"][0]["result"], "target_incomplete"
         )
         self.assertEqual(self.cli("seed", "-y")["summary"]["counts"], {"incomplete": 1})
         self.assertEqual(self.s.calls["generateDownloadKey.json"], 1)
@@ -642,7 +879,7 @@ class TestCLI(unittest.TestCase):
         self.cfg["seed"]["filter"] = {"only_completed": False}
         self.cfg["seed"]["policy"]["skip_checking"] = "always"
         self.write()
-        report = self.cli("seed", "-y")
+        report = self.cli("seed", "-y", "--filter", "all")
         self.assertEqual(report["items"][0]["torrent_id"], 123)
         self.assertEqual(report["items"][0]["status"], "incomplete")
         self.assertFalse(self.s.calls["download1"])
@@ -659,11 +896,11 @@ class TestCLI(unittest.TestCase):
         self.s.trackers[H] = announce(42).replace(
             "tracker.yemapt.org", "tracker.example.org"
         )
-        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "seeding")
+        self.assertEqual(self.cli("seed", "check", "--filter", "all")["items"][0]["status"], "seeding")
         calls = self.s.calls["trackers"]
         self.cfg["yemapt"]["tracker_domains"].append("TRACKER.EXAMPLE.ORG")
         self.write()
-        self.assertEqual(self.cli("seed", "check")["items"][0]["status"], "seeding")
+        self.assertEqual(self.cli("seed", "check", "--filter", "all")["items"][0]["status"], "seeding")
         self.assertEqual(self.s.calls["trackers"], calls)
         self.cfg["yemapt"]["tracker_domains"] = []
         self.write()
@@ -869,7 +1106,8 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(item["layout"], "pending")
         self.assertFalse(self.s.calls["generateDownloadKey.json"])
         self.assertFalse(self.s.calls["download1"])
-        self.assertEqual(self.cli("seed", "-y")["items"][0]["result"], "mismatch")
+        self.assertEqual(self.cli("seed", "-y", "--filter", "all")["items"][0]["result"], "mismatch")
+        self.assertEqual(self.cli("seed", "check")["items"], [])
         r = self.cli("seed", "check", "--filter", "mismatch")
         self.assertEqual(r["items"][0]["layout"], "mismatch")
         self.assertEqual(self.s.calls["generateDownloadKey.json"], 1)

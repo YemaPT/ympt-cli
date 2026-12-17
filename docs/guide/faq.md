@@ -10,7 +10,7 @@
 
 ## 为什么扫描后没有新增
 
-先执行 `ympt seed check`，检查任务状态、过滤条件和已有本站任务。`unindexed` 表示本次未查到站内匹配。刚在站内发布时可运行 `ympt seed check --refresh`，避免重复清空整个数据库。`pending` 只表示还缺少布局信息。
+先执行 `ympt seed check --filter all`，检查任务状态、过滤条件和已有本站任务。`unindexed` 表示本次未查到站内匹配。刚在站内发布时可运行 `ympt seed check --refresh --filter all`，避免重复清空整个数据库。`pending` 只表示还缺少布局信息。
 
 ## 为什么添加后一直暂停
 

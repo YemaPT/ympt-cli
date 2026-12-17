@@ -305,6 +305,9 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                 }),
             );
         }
+        if items.is_empty() {
+            rows.clear();
+        }
         let widths: [usize; 7] =
             std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24));
         let tty = std::io::stdout().is_terminal();
@@ -476,6 +479,14 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                 args.preview() || args.yes || std::io::stdin().is_terminal(),
                 "非 TTY 执行请加 -y，或先使用 --dry-run"
             );
+            ensure!(
+                !args.repairing() || args.mode != "takeover",
+                "repair 不支持接管模式"
+            );
+            ensure!(
+                args.preview() || args.filter.as_deref().is_none_or(|v| v == "all"),
+                "写操作仅支持 --filter all 查看全部明细，其他筛选请配合 check 或 --dry-run"
+            );
             if args.no_cache {
                 c.cache.enabled = false;
             }
@@ -500,7 +511,9 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                 &c,
                 &db,
                 args,
-                if args.info_hash.is_empty() {
+                if args.repairing() {
+                    "repair"
+                } else if args.info_hash.is_empty() {
                     "cli"
                 } else {
                     "hook"

@@ -24,12 +24,12 @@ ympt config check
 
 ```sh
 ympt seed --dry-run
-ympt seed check --filter actionable
+ympt seed check --filter all
 ```
 
 ![模拟下载器的真实终端输出，三项中只有一项符合辅种条件](/terminal.svg)
 
-示例中 `incomplete` 表示任务还未完成或正在检查。`cross-seed` 表示有站内候选，`pending` 表示还没有目标布局信息。预演不会从站点下载目标种子或改动下载器，可能更新本地缓存。没有候选时可按[排查步骤](./faq.md)定位。
+示例中扫描了 3 项，预演只列出 1 项可操作任务。汇总里的 `incomplete` 包含未完成或正在检查的任务。用 `--filter all` 查看全部明细，表格和 JSON 都支持。`cross-seed` 表示有站内候选，`pending` 表示还没有目标布局信息。预演不会从站点下载目标种子或改动下载器，可能更新本地缓存。没有候选时可按[排查步骤](./faq.md)定位。
 
 ## 4. 只尝试一项
 

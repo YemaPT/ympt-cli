@@ -30,6 +30,10 @@ ympt seed --dry-run
 
 The wizard checks the API account. Offline validation checks configuration. Online validation samples completed tasks and can briefly create test links when hard links are configured. A dry run may update the cache, but does not download target torrents from YemaPT or change client tasks.
 
+Checks and dry runs list only actionable tasks. After execution, the table and JSON `items` show only actions and failures. The summary covers the full scan. Use `--filter all` to include skipped tasks.
+
+Run `ympt seed repair --dry-run` to find incomplete YemaPT tasks with a single matching source from another tracker on the same client. After confirmation, `ympt seed repair` removes the YemaPT task, keeps the files and requests a source recheck. It returns without waiting for verification. Once the source is complete, run `ympt seed` separately to cross-seed again.
+
 `cross-seed` indicates a candidate. `incomplete` includes tasks still being checked. `pending` means the target layout is unknown until its metadata is available.
 
 ## Try one task

@@ -229,6 +229,7 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                     }
                     for (trigger, hashes) in batches {
                         let args = SeedArgs {
+                            filter: Some("all".into()),
                             yes: true,
                             mode: if hashes.is_empty() {
                                 "all"

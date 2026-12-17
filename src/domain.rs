@@ -286,6 +286,8 @@ pub struct Task {
     pub source: String,
     pub state: String,
     pub complete: bool,
+    /// Positive evidence of missing data, excluding checks and client errors.
+    pub missing: bool,
     pub size: u64,
     pub seconds: u64,
     pub category: String,

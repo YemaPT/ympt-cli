@@ -1,4 +1,5 @@
 mod qb;
+mod repair;
 mod rpc;
 mod rt;
 use crate::{
@@ -267,6 +268,27 @@ impl<'a> Bt<'a> {
             interval = Duration::from_millis(250);
         }
     }
+    fn remove_task(&self, h: &str) -> Result<()> {
+        match self.c.kind {
+            Kind::Qbittorrent => {
+                self.qb_post("delete", &[("hashes", h), ("deleteFiles", "false")])?
+            }
+            Kind::Transmission => {
+                self.tr(
+                    "torrent-remove",
+                    json!({"ids":[h],"delete-local-data":false}),
+                )?;
+            }
+            Kind::Deluge => ensure!(
+                self.deluge("core.remove_torrent", json!([h, false]))? == true,
+                "Deluge 移除失败"
+            ),
+            Kind::Rtorrent => {
+                self.xml("d.erase", &[json!(h.to_uppercase())])?;
+            }
+        }
+        Ok(())
+    }
     pub fn inject(&self, old: &Task, torrent: &Torrent, takeover: bool) -> Result<&'static str> {
         let p = &self.c.seed.policy;
         // Always re-read mutable client state immediately before any write.
@@ -346,24 +368,7 @@ impl<'a> Bt<'a> {
         }
         if replace {
             self.confirm_replacement(&t, torrent, &ids)?;
-            match self.c.kind {
-                Kind::Qbittorrent => {
-                    self.qb_post("delete", &[("hashes", &t.hash), ("deleteFiles", "false")])?
-                }
-                Kind::Transmission => {
-                    self.tr(
-                        "torrent-remove",
-                        json!({"ids":[t.hash],"delete-local-data":false}),
-                    )?;
-                }
-                Kind::Deluge => ensure!(
-                    self.deluge("core.remove_torrent", json!([t.hash, false]))? == true,
-                    "Deluge 移除失败"
-                ),
-                Kind::Rtorrent => {
-                    self.xml("d.erase", &[json!(t.hash.to_uppercase())])?;
-                }
-            }
+            self.remove_task(&t.hash)?;
         }
         Ok(if takeover { "taken_over" } else { "added" })
     }

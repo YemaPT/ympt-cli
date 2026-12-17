@@ -115,23 +115,28 @@ pub struct UpgradeArgs {
 }
 #[derive(Subcommand, Clone)]
 pub enum SeedCmd {
+    /// 移除未完成的本站任务并保留文件，触发外站原种校验
+    ///
+    /// 仅处理同一下载器中有唯一匹配外站原种的任务。提交校验后结束，不等待校验、不启动下载、不重新辅种。
+    /// 可用 --dry-run 预演，--info-hash 指定本站任务，--tracker 筛选外站原种。
+    Repair,
     /// 只读核查收录和归属，不下载目标种子
-    Check {
-        #[arg(long,default_value="all",value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete","unsupported_v2"])]
-        filter: String,
-    },
+    Check,
 }
 #[derive(Args, Clone, Default)]
 pub struct SeedArgs {
     #[command(subcommand)]
     pub action: Option<SeedCmd>,
-    #[arg(short = 'n', long)]
+    /// 筛选表格和 JSON 明细。检查和预演默认仅显示可操作项，执行后仅显示已操作和失败项。all 显示全部
+    #[arg(long,global=true,value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete","unsupported_v2"])]
+    pub filter: Option<String>,
+    #[arg(short = 'n', long, global = true)]
     pub dry_run: bool,
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     pub yes: bool,
     #[arg(long,default_value="all",value_parser=["all","cross-seed","takeover"])]
     pub mode: String,
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub limit: Option<usize>,
     #[arg(long, global = true, value_delimiter = ',')]
     pub client: Vec<String>,
@@ -158,13 +163,17 @@ fn parse_hash(s: &str) -> Result<String, String> {
     }
 }
 impl SeedArgs {
+    pub fn repairing(&self) -> bool {
+        matches!(self.action, Some(SeedCmd::Repair))
+    }
     pub fn preview(&self) -> bool {
-        self.action.is_some() || self.dry_run
+        matches!(self.action, Some(SeedCmd::Check)) || self.dry_run
     }
     pub fn filter(&self) -> &str {
-        match &self.action {
-            Some(SeedCmd::Check { filter }) => filter,
-            None => "all",
-        }
+        self.filter.as_deref().unwrap_or(if self.preview() {
+            "actionable"
+        } else {
+            "performed"
+        })
     }
 }

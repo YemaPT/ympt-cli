@@ -58,6 +58,10 @@ ympt config check
 ympt seed --dry-run
 ```
 
+Checks and dry runs list only actionable tasks. After execution, the table and JSON `items` show only actions and failures. The summary covers the full scan. Use `--filter all` to include skipped tasks.
+
+Run `ympt seed repair --dry-run` to find incomplete YemaPT tasks with a single matching source from another tracker on the same client. After confirmation, `ympt seed repair` removes the YemaPT task, keeps the files and requests a source recheck. It returns without waiting for verification. Once the source is complete, run `ympt seed` separately to cross-seed again.
+
 Dry runs may populate the cache but leave client tasks unchanged. A pending layout needs further verification. After checking ownership and paths, run `ympt seed --mode cross-seed --limit 1` and confirm interactively. Account takeover is disabled by default. Only manage authorized tasks.
 
 - [Clients, remote access and Docker](https://yemapt.github.io/ympt-cli/en/clients.html)

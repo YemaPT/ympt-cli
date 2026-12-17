@@ -114,6 +114,7 @@ struct Job {
     id: u64,
     task: Task,
     takeover: bool,
+    repair: Option<Task>,
     row: usize,
 }
 #[derive(Default)]
@@ -485,6 +486,7 @@ fn plan(
         if (p.max_add_per_run > 0 && *count >= p.max_add_per_run)
             || args.limit.is_some_and(|n| jobs.len() >= n)
         {
+            row["actionable"] = json!(false);
             row["result"] = json!("limited");
             continue;
         }
@@ -495,8 +497,125 @@ fn plan(
             id,
             task: t.clone(),
             takeover,
+            repair: None,
             row: n,
         });
+    }
+    Ok(jobs)
+}
+fn plan_repairs(s: &Sessions, uid: u64, args: &SeedArgs, r: &mut Report) -> Result<Vec<Job>> {
+    let mut jobs = Vec::new();
+    for (idx, bt) in s.clients.iter().enumerate() {
+        let c = bt.c;
+        let p = &c.seed.policy;
+        let tasks = match bt.list(&[]) {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                r.error(e.context(format!("{} 扫描失败", c.id)));
+                continue;
+            }
+        };
+        r.scanned += tasks.len();
+        let mut sources = HashMap::new();
+        for t in &tasks {
+            if t.complete && valid_hash(&t.hash) {
+                sources
+                    .entry((&t.dir, t.size))
+                    .or_insert_with(Vec::new)
+                    .push(t);
+            }
+        }
+        let mut count = 0;
+        for mut target in tasks
+            .iter()
+            .filter(|t| {
+                t.missing
+                    && valid_hash(&t.hash)
+                    && (args.info_hash.is_empty() || args.info_hash.contains(&t.hash))
+            })
+            .cloned()
+        {
+            ensure!(!STOP.load(Ordering::Relaxed), "收到停止信号");
+            let before = r.rows.len();
+            let result = (|| -> Result<()> {
+                target.trackers = bt.trackers(&target)?;
+                let [url] = target.trackers.as_slice() else {
+                    return Ok(());
+                };
+                let Some((user, id)) = owner(url, bt.domains) else {
+                    return Ok(());
+                };
+                if user != uid {
+                    return Ok(());
+                }
+                let row = r.row(&c.id, &target, "repair");
+                r.rows[row]["torrent_id"] = json!(id);
+                r.rows[row]["uid"] = json!(uid);
+                r.rows[row]["actionable"] = json!(false);
+                if !p.enable_cross_seed {
+                    r.rows[row]["result"] = json!("protected");
+                    return Ok(());
+                }
+                let mut found = None;
+                for &candidate in sources
+                    .get(&(&target.dir, target.size))
+                    .into_iter()
+                    .flatten()
+                {
+                    let mut source = candidate.clone();
+                    source.trackers = bt.trackers(&source)?;
+                    if !bt.external(&source)
+                        || !source.selected(&c.seed.filter, args.tracker.as_deref())
+                    {
+                        continue;
+                    }
+                    source.files = bt.layout(&source)?;
+                    if source.files != bt.partial_layout(&target)? {
+                        continue;
+                    }
+                    let pieces = bt.pieces(&source)?;
+                    if pieces != bt.pieces(&target)? {
+                        continue;
+                    }
+                    if found.is_some() {
+                        r.rows[row]["result"] = json!("multiple_sources");
+                        return Ok(());
+                    }
+                    found = Some((source, pieces));
+                }
+                let Some((task, pieces)) = found else {
+                    r.rows[row]["result"] = json!("no_source");
+                    return Ok(());
+                };
+                r.rows[row]["source_hash"] = json!(task.hash);
+                if (p.max_add_per_run > 0 && count >= p.max_add_per_run)
+                    || args.limit.is_some_and(|n| jobs.len() >= n)
+                {
+                    r.rows[row]["result"] = json!("limited");
+                    return Ok(());
+                }
+                r.rows[row]["actionable"] = json!(true);
+                count += 1;
+                jobs.push(Job {
+                    idx,
+                    pieces,
+                    id,
+                    task,
+                    takeover: false,
+                    repair: Some(target.clone()),
+                    row,
+                });
+                Ok(())
+            })();
+            if let Err(e) = result {
+                if r.rows.len() == before {
+                    r.row(&c.id, &target, "repair");
+                }
+                r.rows[before]["result"] = json!("failed");
+                r.rows[before]["actionable"] = json!(false);
+                r.error(e.context(format!("{} {} 修复匹配失败", c.id, target.hash)));
+            }
+        }
     }
     Ok(jobs)
 }
@@ -509,7 +628,13 @@ fn confirm(jobs: &mut Vec<Job>) -> Result<()> {
             "info",
             &format!(
                 "{} {} {}",
-                if j.takeover { "接管" } else { "新增" },
+                if let Some(target) = &j.repair {
+                    format!("移除辅种任务 {}（保留文件），请求校验外站原种", target.hash)
+                } else if j.takeover {
+                    "接管".into()
+                } else {
+                    "新增".into()
+                },
                 j.task.hash,
                 j.task.name.escape_debug()
             ),
@@ -545,6 +670,31 @@ fn confirm(jobs: &mut Vec<Job>) -> Result<()> {
             *jobs = chosen
         }
         _ => jobs.clear(),
+    }
+    Ok(())
+}
+fn execute_repairs(s: &Sessions, db: &Db, uid: u64, jobs: &[Job], r: &mut Report) -> Result<()> {
+    for job in jobs {
+        if STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        let bt = &s.clients[job.idx];
+        let client = &bt.c.id;
+        let target = job.repair.as_ref().context("缺少待修复的本站任务")?;
+        db.invalidate(client, &job.task.hash)?;
+        db.invalidate(client, &target.hash)?;
+        let result = match bt.repair_source(&job.task, target, &job.pieces, uid) {
+            Ok(()) => "recheck_requested",
+            Err(e) => {
+                r.error(e.context(format!(
+                    "{} {} 修复失败，请检查下载器任务状态",
+                    client, target.hash
+                )));
+                "failed"
+            }
+        };
+        r.rows[job.row]["result"] = json!(result);
+        log("info", &format!("{client} {} {result}", target.hash));
     }
     Ok(())
 }
@@ -647,34 +797,42 @@ pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str
         failed: s.missing,
         ..Report::default()
     };
-    let mut groups = vec![];
-    let mut active = 0;
-    for (i, bt) in s.clients.iter_mut().enumerate() {
-        let result = bt.list(&args.info_hash).or_else(|e| {
-            if matches!(trigger, "daemon" | "event") {
-                bt.login()?;
-                bt.list(&args.info_hash)
-            } else {
-                Err(e)
+    let mut jobs = if args.repairing() {
+        plan_repairs(s, uid, args, &mut r)?
+    } else {
+        let mut groups = vec![];
+        let mut active = 0;
+        for (i, bt) in s.clients.iter_mut().enumerate() {
+            let result = bt.list(&args.info_hash).or_else(|e| {
+                if matches!(trigger, "daemon" | "event") {
+                    bt.login()?;
+                    bt.list(&args.info_hash)
+                } else {
+                    Err(e)
+                }
+            });
+            match result {
+                Ok(tasks) => {
+                    active += 1;
+                    groups.extend(scan(bt, i, tasks, db, &mut r, args)?)
+                }
+                Err(e) => r.error(e.context(format!("下载器 {} 扫描失败", bt.c.id))),
             }
-        });
-        match result {
-            Ok(tasks) => {
-                active += 1;
-                groups.extend(scan(bt, i, tasks, db, &mut r, args)?)
-            }
-            Err(e) => r.error(e.context(format!("下载器 {} 扫描失败", bt.c.id))),
         }
-    }
-    if active == 0 {
-        bail!("所有下载器均无法扫描")
-    }
-    let mut jobs = plan(groups, s, db, uid, args, &mut r)?;
+        if active == 0 {
+            bail!("所有下载器均无法扫描")
+        }
+        plan(groups, s, db, uid, args, &mut r)?
+    };
     if !args.preview() {
         if !args.yes {
             confirm(&mut jobs)?
         }
-        execute(s, c, db, uid, &jobs, &mut r)?;
+        if args.repairing() {
+            execute_repairs(s, db, uid, &jobs, &mut r)?;
+        } else {
+            execute(s, c, db, uid, &jobs, &mut r)?;
+        }
     }
     for row in &r.rows {
         *r.counts
@@ -682,12 +840,19 @@ pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str
             .or_default() += 1;
     }
     let summary = r.summary();
-    if args.action.is_none() {
+    if args.action.is_none() || args.repairing() {
         db.history(start, trigger, &summary)?
     }
     r.rows.retain(|row| match args.filter() {
         "all" => true,
         "actionable" => row["actionable"] == true,
+        "performed" => {
+            row["status"] == "failed"
+                || matches!(
+                    row["result"].as_str(),
+                    Some("added" | "taken_over" | "recheck_requested" | "failed")
+                )
+        }
         "mismatch" => row["layout"] == "mismatch",
         "takeover" => row["status"] == "takeover" || row["status"] == "protected",
         x => row["status"] == x,
