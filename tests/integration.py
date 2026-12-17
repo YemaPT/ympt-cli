@@ -549,6 +549,8 @@ class TestCLI(unittest.TestCase):
         args = ("seed", "repair", "--info-hash", TARGET)
         item = self.cli(*args, "-n")["items"][0]
         self.assertEqual(item["source_hash"], H)
+        self.assertEqual(item["progress_percent"], 90)
+        self.assertEqual(item["source_trackers"], ["tracker.m-team.cc"])
         self.assertTrue(item["actionable"])
         self.assertFalse(self.s.calls["recheck"] + self.s.calls["delete"])
         r = self.cli(*args, "-y")
@@ -575,12 +577,19 @@ class TestCLI(unittest.TestCase):
         self.s.trackers[other] = announce(42, 456)
         args = ("seed", "repair")
         preview = self.cli(*args, "-n", json_out=False)
+        self.assertEqual(preview.splitlines()[0].split("\t"),
+                         ["客户端", "状态", "Torrent ID", "进度", "原种站点", "名称"])
+        self.assertIn("90.00%\ttracker.m-team.cc", preview)
+        self.assertIn("扫描 3  可修复 1  已请求校验 0  失败 0", preview)
+        self.assertNotIn("本轮汇总", self.stderr)
         self.assertNotIn("no_source", preview)
         self.assertNotIn("unmatched", preview)
         self.assertEqual([t["info_hash"] for t in self.cli(*args, "-n")["items"]], [TARGET])
         self.assertIn("unmatched", self.cli(*args, "-n", "--filter", "all", json_out=False))
         output = self.cli(*args, "-y", json_out=False)
         self.assertIn("recheck_requested", output)
+        self.assertIn("已请求校验 1", output)
+        self.assertIn("90.00%\ttracker.m-team.cc", output)
         self.assertNotIn("unmatched", output)
         self.assertIn("扫描 3", output)
         self.assertEqual(len(self.cli(*args, "-y", json_out=False).splitlines()), 1)
@@ -591,6 +600,20 @@ class TestCLI(unittest.TestCase):
         failed = self.cli(*args, "-y", code=3, json_out=False)
         self.assertIn("failed", failed)
         self.assertIn("sample.dat", failed)
+
+    def test_repair_progress_and_tracker_privacy(self):
+        self.repair_setup()
+        self.s.tasks[-1].update(progress=0.999999, amount_left=1)
+        self.s.trackers[H] = "https://user:fake_client_password@tracker.example.org:8443/private-path/announce?passkey=private"
+        args = ("seed", "repair", "-n")
+        output = self.cli(*args, json_out=False)
+        self.assertIn(">99.99%", output)
+        self.assertNotIn("private-path", output)
+        report = self.cli(*args)
+        self.assertEqual(report["items"][0]["source_trackers"], ["tracker.example.org"])
+        self.assertAlmostEqual(report["items"][0]["progress_percent"], 99.9999)
+        self.assertEqual(report["summary"]["actionable"], 1)
+        self.assertEqual(report["summary"]["recheck_requested"], 0)
 
     def test_repair_batch_does_not_wait_for_checks(self):
         self.repair_setup()
@@ -620,6 +643,10 @@ class TestCLI(unittest.TestCase):
                 self.repair_setup()
                 r = self.cli("seed", "repair", "-y")
                 self.assertEqual(r["items"][0]["result"], "recheck_requested")
+                expected = (1 - 100 / len(PAYLOAD)) * 100 if kind == "rtorrent" else 90
+                self.assertAlmostEqual(r["items"][0]["progress_percent"], expected)
+                self.assertEqual(r["items"][0]["source_trackers"], ["127.0.0.1"])
+                self.assertEqual(r["summary"]["recheck_requested"], 1)
                 self.assertEqual(r["summary"]["added"], 0)
                 writes = [(k,v) for k,v in self.s.rpc_calls if k in (remove,check,start,add)]
                 self.assertEqual([k for k,_ in writes], [remove, check])

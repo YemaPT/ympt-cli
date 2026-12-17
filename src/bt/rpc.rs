@@ -72,6 +72,7 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "downloadDir"),
                     source: strval(v, "torrentFile"),
+                    progress_percent: v["percentDone"].as_f64().map(|x| x * 100.0),
                     missing: matches!(status, 0 | 3 | 4)
                         && v["error"] == 0
                         && num(v, "leftUntilDone") > 0
@@ -223,6 +224,7 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "save_path"),
                     source: String::new(),
+                    progress_percent: v["progress"].as_f64(),
                     missing: matches!(state.as_str(), "Paused" | "Downloading" | "Queued")
                         && v["is_finished"] == false
                         && v["progress"]

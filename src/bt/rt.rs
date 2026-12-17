@@ -228,6 +228,11 @@ impl Bt<'_> {
                         .unwrap_or_default()
                         .into(),
                     size: row[4].as_u64().unwrap_or_default(),
+                    progress_percent: row[4]
+                        .as_u64()
+                        .zip(row[6].as_u64())
+                        .filter(|(size, left)| *size > 0 && left <= size)
+                        .map(|(size, left)| (size - left) as f64 * 100.0 / size as f64),
                     missing: row[5] == 0
                         && row[6].as_u64().is_some_and(|n| n > 0)
                         && row[7] == 0

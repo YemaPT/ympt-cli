@@ -135,6 +135,9 @@ impl Report {
         let n = self.rows.len();
         self.rows
             .push(json!({"client":client,"info_hash":t.hash,"name":t.name,"status":status}));
+        if status == "repair" {
+            self.rows[n]["progress_percent"] = json!(t.progress_percent);
+        }
         n
     }
     fn summary(&self) -> Value {
@@ -588,6 +591,13 @@ fn plan_repairs(s: &Sessions, uid: u64, args: &SeedArgs, r: &mut Report) -> Resu
                     return Ok(());
                 };
                 r.rows[row]["source_hash"] = json!(task.hash);
+                let hosts = task
+                    .trackers
+                    .iter()
+                    .filter_map(|url| reqwest::Url::parse(url).ok())
+                    .filter_map(|url| url.host_str().map(str::to_owned))
+                    .collect::<BTreeSet<_>>();
+                r.rows[row]["source_trackers"] = json!(hosts);
                 if (p.max_add_per_run > 0 && count >= p.max_add_per_run)
                     || args.limit.is_some_and(|n| jobs.len() >= n)
                 {
@@ -839,7 +849,21 @@ pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str
             .entry(row["status"].as_str().unwrap_or("unknown").into())
             .or_default() += 1;
     }
-    let summary = r.summary();
+    let mut summary = r.summary();
+    if args.repairing() {
+        summary["actionable"] = json!(
+            r.rows
+                .iter()
+                .filter(|row| row["actionable"] == true)
+                .count()
+        );
+        summary["recheck_requested"] = json!(
+            r.rows
+                .iter()
+                .filter(|row| row["result"] == "recheck_requested")
+                .count()
+        );
+    }
     if args.action.is_none() || args.repairing() {
         db.history(start, trigger, &summary)?
     }

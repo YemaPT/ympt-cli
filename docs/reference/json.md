@@ -4,6 +4,8 @@
 
 `seed check` 和各类预演默认只返回可操作的 `items`。实际运行 `seed` 或 `seed repair` 时，默认只返回新增、接管、已请求校验和失败项。没有明细时 `items` 是空数组，`summary` 仍统计全部扫描结果。需要完整明细的脚本请显式加 `--filter all`。
 
+`seed repair` 的 `items[].progress_percent` 是扫描时本站任务的进度百分比（0 到 100，未知时为 `null`）。找到唯一外站原种后，`source_trackers` 列出其去重后的 Tracker 主机名，不包含路径、端口或凭据。`summary.actionable` 统计本轮限额内的可修复项，`summary.recheck_requested` 统计成功提交的校验请求。校验是否完成请在下载器中查看。
+
 ## 脚本与 AI Agent
 
 先运行只读命令，解析 stdout，不要让脚本把警告和 JSON 拼接到一起。

@@ -116,9 +116,9 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
     Ok(())
 }
 fn log(kind: &str, msg: &str) {
-    log_record(kind, msg, None)
+    log_record(kind, msg, None, true)
 }
-fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
+fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>, console: bool) {
     let Ok(mut guard) = LOGGER.lock() else { return };
     let Some(l) = guard.as_mut() else {
         eprintln!("{msg}");
@@ -139,7 +139,7 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     } else {
         format!("[{kind}] {msg}")
     };
-    if !l.quiet || kind == "error" {
+    if (console && !l.quiet) || kind == "error" {
         if l.color && !l.json && kind == "error" {
             eprintln!("\x1b[31m{line}\x1b[0m")
         } else {
@@ -220,6 +220,7 @@ fn diagnose(e: &anyhow::Error) {
             path.display()
         ),
         field.map(|x| (x, loc.as_str())),
+        true,
     );
 }
 fn lock(path: &Path) -> Result<File> {
@@ -275,41 +276,59 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
     }
     if let (Some(items), Some(s)) = (v["items"].as_array(), v.get("summary")) {
         use unicode_width::UnicodeWidthStr;
-        let mut rows = vec![
-            [
-                "客户端",
-                "状态",
-                "Torrent ID",
-                "UID",
-                "布局",
-                "结果",
-                "名称",
-            ]
-            .map(String::from),
+        let repair = matches!(&cli.command, Command::Seed(a) if a.repairing());
+        let mut fields = vec![
+            ("client", "客户端"),
+            ("status", "状态"),
+            ("torrent_id", "Torrent ID"),
         ];
-        for item in items {
+        if repair {
+            fields.extend([
+                ("progress_percent", "进度"),
+                ("source_trackers", "原种站点"),
+            ]);
+        } else {
+            fields.extend([("uid", "UID"), ("layout", "布局")]);
+        }
+        if !repair || items.iter().any(|item| !item["result"].is_null()) {
+            fields.push(("result", "结果"));
+        }
+        let name_column = fields.len();
+        fields.push(("name", "名称"));
+        let mut rows = Vec::new();
+        if !items.is_empty() {
             rows.push(
-                [
-                    "client",
-                    "status",
-                    "torrent_id",
-                    "uid",
-                    "layout",
-                    "result",
-                    "name",
-                ]
-                .map(|k| match &item[k] {
-                    Value::Null => "-".into(),
-                    Value::String(s) => s.replace(char::is_control, " "),
-                    x => x.to_string(),
-                }),
+                fields
+                    .iter()
+                    .map(|(_, label)| label.to_string())
+                    .collect::<Vec<_>>(),
             );
         }
-        if items.is_empty() {
-            rows.clear();
+        for item in items {
+            rows.push(
+                fields
+                    .iter()
+                    .map(|&(key, _)| match (key, &item[key]) {
+                        ("progress_percent", Value::Number(n)) => match n.as_f64() {
+                            Some(p) if p >= 99.995 => ">99.99%".into(),
+                            Some(p) => format!("{p:.2}%"),
+                            None => "-".into(),
+                        },
+                        ("source_trackers", Value::Array(hosts)) => hosts
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        (_, Value::Null) => "-".into(),
+                        (_, Value::String(s)) => s.replace(char::is_control, " "),
+                        (_, x) => x.to_string(),
+                    })
+                    .collect(),
+            );
         }
-        let widths: [usize; 7] =
-            std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24));
+        let widths: Vec<usize> = (0..name_column)
+            .map(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24))
+            .collect();
         let tty = std::io::stdout().is_terminal();
         let columns = dialoguer::console::Term::stdout()
             .size_checked()
@@ -318,7 +337,7 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
             .or_else(|| std::env::var("COLUMNS").ok()?.parse().ok())
             .unwrap_or(120);
         let name_width = columns
-            .saturating_sub(widths[..6].iter().sum::<usize>() + 12)
+            .saturating_sub(widths.iter().sum::<usize>() + 2 * name_column)
             .max(8);
         for row in rows {
             if !tty {
@@ -326,7 +345,11 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                 continue;
             }
             for (i, mut field) in row.into_iter().enumerate() {
-                let w = if i == 6 { name_width } else { widths[i] };
+                let w = if i == name_column {
+                    name_width
+                } else {
+                    widths[i]
+                };
                 if field.width() > w {
                     let mut short = String::new();
                     for ch in field.chars() {
@@ -338,7 +361,7 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                     }
                     field = short + "…";
                 }
-                if i == 6 {
+                if i == name_column {
                     writeln!(out, "{field}")?
                 } else {
                     write!(
@@ -348,6 +371,13 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                     )?
                 }
             }
+        }
+        if repair {
+            return writeln!(
+                out,
+                "扫描 {}  可修复 {}  已请求校验 {}  失败 {}",
+                s["scanned"], s["actionable"], s["recheck_requested"], s["failed"]
+            );
         }
         writeln!(
             out,
@@ -519,7 +549,14 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                     "hook"
                 },
             )?;
-            log("info", &format!("本轮汇总 {}", result["summary"]));
+            let show_log_summary =
+                !args.repairing() || cli.verbose > 0 || cli.json || args.output == "json";
+            log_record(
+                "info",
+                &format!("本轮汇总 {}", result["summary"]),
+                None,
+                show_log_summary,
+            );
             if result["summary"]["failed"] != 0 {
                 *code = 3
             }

@@ -76,6 +76,7 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "save_path"),
                     source: String::new(),
+                    progress_percent: v["progress"].as_f64().map(|x| x * 100.0),
                     missing: matches!(
                         state.as_str(),
                         "pausedDL"
