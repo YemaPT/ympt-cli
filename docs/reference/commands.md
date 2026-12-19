@@ -4,6 +4,8 @@
 
 | 命令 | 用途 |
 | --- | --- |
+| `ympt web --open` | 启动[Web 管理台](../guide/web.md)，默认仅监听本机 |
+| `ympt daemon --web` | 同时运行管理台和自动巡检，沿用已有调度策略 |
 | `ympt config` | 显示配置、数据库和日志路径及脱敏生效配置。`--reveal` 显示敏感值 |
 | `ympt config init --template --full -o full.yaml` | 输出带中文注释的[完整配置](https://github.com/YemaPT/ympt-cli/blob/main/examples/full.yaml)，包含示例地址和局部覆盖 |
 | `ympt config init --from-legacy ~/.yema` | 转换旧版 setting.json，合并 infoPieces.cache 和 qb_torrent.cache 的有效分片记录，保留旧目录 |

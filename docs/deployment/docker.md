@@ -1,5 +1,7 @@
 # Docker 与 Compose
 
+需要通过浏览器管理时，参考 [Web 管理台与 Compose 覆盖文件](../guide/web.md#docker-与-nas)。以下默认配置只运行守护进程。
+
 ## 使用预构建镜像
 
 在空目录创建 `compose.yaml`。默认使用最新正式版。也可以使用 Release 页列出的确切版本以便回滚。

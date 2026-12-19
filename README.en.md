@@ -48,6 +48,10 @@ To return to stable, run `ympt upgrade --channel stable` or recreate the contain
 
 </details>
 
+## Web management
+
+Run `ympt web --open` and sign in with the contents of the local `web.token` file. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is loopback only. Use `ympt daemon --web` for scheduling. Existing schedules may execute immediately. See the [Web guide](docs/guide/web.md).
+
 ## First run
 
 Have your YemaPT API Auth Key and client credentials ready. Skip initialization if you already have a configuration.

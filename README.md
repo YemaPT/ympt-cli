@@ -70,6 +70,10 @@ docker pull ghcr.io/yemapt/ympt-cli:dev
 
 </details>
 
+## Web 管理台
+
+运行 `ympt web --open`，复制终端提示的 `web.token` 文件内容登录，可通过向导配置、测试下载器、预演并确认辅种。默认只监听本机。需要同时运行自动巡检时使用 `ympt daemon --web`，已有配置可能立即执行。见 [Web 管理、NAS 与 Docker 部署](docs/guide/web.md)。
+
 ## 第一次使用
 
 准备 YemaPT 个人中心的 API Auth Key、下载器登录信息和至少一个已完成的任务。首次使用时通过向导创建配置，已有配置请跳过第一条命令。
