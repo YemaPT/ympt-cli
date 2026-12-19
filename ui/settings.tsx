@@ -1,187 +1,653 @@
-import {View,Text} from "nsh"
-import {Input} from "nsh/base"
-import {model as m,Data,clients,page,ask,act,api,button,choice,configure,diagnostics,get,heading,ink,input,muted,panel,payload,put,refresh,row,save,say,toggle} from "./core"
+import { View, Text } from "nsh"
+import { Input } from "nsh/base"
+import {
+  model as m,
+  Data,
+  clients,
+  ask,
+  act,
+  api,
+  button,
+  choice,
+  configure,
+  diagnostics,
+  get,
+  heading,
+  ink,
+  input,
+  muted,
+  panel,
+  payload,
+  put,
+  refresh,
+  row,
+  save,
+  say,
+  toggle,
+} from "./core"
 
-const labels:Data={
-  host:"服务地址",auth_key:"API Auth Key",expected_user_id:"绑定用户 ID",tracker_domains:"可信 Tracker 域名",batch_size:"查询批量",rate_limit_rps:"每秒请求",download_concurrency:"下载并发",timeout:"超时",max_retries:"重试次数",retry_backoff:"重试间隔",proxy:"代理",user_agent:"User-Agent",
-  id:"唯一 ID",name:"显示名称",type:"下载器类型",url:"连接地址",username:"用户名",password:"密码",enabled:"启用",tls_skip_verify:"跳过 TLS 验证",headers:"自定义请求头（JSON）",
-  mode:"种子读取方式",root:"种子目录",port:"端口",pool_size:"连接池大小",
-  only_completed:"仅完种",exclude_states:"排除状态",min_size:"最小体积",max_size:"最大体积",min_seeding_time:"最短做种时间",
-  enable_cross_seed:"允许跨站辅种",enable_takeover:"允许异号接管",takeover_mode:"接管方式",replace_verify_timeout:"替换校验超时",ignore_foreign_users:"忽略用户 ID",only_takeover_users:"仅接管用户 ID",category:"分类",auto_create_category:"自动创建分类",auto_tmm:"自动管理",tags:"标签",inherit_source_tags:"继承原标签",cross_seed_extra_tags:"辅种附加标签",takeover_extra_tags:"接管附加标签",upload_limit:"上传限速",download_limit:"下载限速",ratio_limit:"分享率限制",seeding_time_limit:"做种时间限制",inactive_seeding_time_limit:"非活跃时间限制",bandwidth_priority:"带宽优先级",honors_session_limits:"遵循全局限制",skip_checking:"跳过校验",layout_mismatch_policy:"布局不一致时",content_layout:"目录布局",add_paused:"添加后暂停",sequential_download:"顺序下载",first_last_piece_prio:"优先首尾分片",max_add_per_run:"每轮上限",add_interval:"添加间隔",link_dir:"硬链接目录",ratio_group:"分享率组",throttle:"限速组",group:"分组",remove_at_ratio:"达到分享率后移除",
-  interval:"巡检间隔",jitter:"随机延迟",run_on_start:"启动或重载时立即巡检",webhook:"通知地址",notify_proxy:"通知代理",notify_on:"通知条件",notify_format:"通知渠道",chat_id:"Telegram Chat ID",listen:"回调监听地址",token:"回调令牌",
-  backend:"存储方式",max_size_mb:"容量上限 (MB)",max_entries:"最大条数",auto_prune:"自动清理",ttl:"有效期",prune_orphans_after:"孤儿保留期",hit_ttl:"命中有效期",miss_ttl:"未命中有效期",negative_cache:"缓存未命中",auto_refresh_on_stale_id:"ID 过期时刷新",
-  level:"日志级别",format:"格式",file_enabled:"写入文件",max_files:"保留文件数",channel:"更新通道",allow_prerelease:"允许预览版",mirror:"镜像地址"
+const labels: Data = {
+  host: "服务地址",
+  auth_key: "API Auth Key",
+  expected_user_id: "绑定用户 ID",
+  tracker_domains: "可信 Tracker 域名",
+  batch_size: "查询批量",
+  rate_limit_rps: "每秒请求",
+  download_concurrency: "下载并发",
+  timeout: "超时",
+  max_retries: "重试次数",
+  retry_backoff: "重试间隔",
+  proxy: "代理",
+  user_agent: "User-Agent",
+  id: "唯一 ID",
+  name: "显示名称",
+  type: "下载器类型",
+  url: "连接地址",
+  username: "用户名",
+  password: "密码",
+  enabled: "启用",
+  tls_skip_verify: "跳过 TLS 验证",
+  headers: "自定义请求头（JSON）",
+  mode: "种子读取方式",
+  root: "种子目录",
+  port: "端口",
+  pool_size: "连接池大小",
+  only_completed: "仅完种",
+  exclude_states: "排除状态",
+  min_size: "最小体积",
+  max_size: "最大体积",
+  min_seeding_time: "最短做种时间",
+  enable_cross_seed: "允许跨站辅种",
+  enable_takeover: "允许异号接管",
+  takeover_mode: "接管方式",
+  replace_verify_timeout: "替换校验超时",
+  ignore_foreign_users: "忽略用户 ID",
+  only_takeover_users: "仅接管用户 ID",
+  category: "分类",
+  auto_create_category: "自动创建分类",
+  auto_tmm: "自动管理",
+  tags: "标签",
+  inherit_source_tags: "继承原标签",
+  cross_seed_extra_tags: "辅种附加标签",
+  takeover_extra_tags: "接管附加标签",
+  upload_limit: "上传限速",
+  download_limit: "下载限速",
+  ratio_limit: "分享率限制",
+  seeding_time_limit: "做种时间限制",
+  inactive_seeding_time_limit: "非活跃时间限制",
+  bandwidth_priority: "带宽优先级",
+  honors_session_limits: "遵循全局限制",
+  skip_checking: "跳过校验",
+  layout_mismatch_policy: "布局不一致时",
+  content_layout: "目录布局",
+  add_paused: "添加后暂停",
+  sequential_download: "顺序下载",
+  first_last_piece_prio: "优先首尾分片",
+  max_add_per_run: "每轮上限",
+  add_interval: "添加间隔",
+  link_dir: "硬链接目录",
+  ratio_group: "分享率组",
+  throttle: "限速组",
+  group: "分组",
+  remove_at_ratio: "达到分享率后移除",
+  interval: "巡检间隔",
+  jitter: "随机延迟",
+  run_on_start: "启动或重载时立即巡检",
+  webhook: "通知地址",
+  notify_proxy: "通知代理",
+  notify_on: "通知条件",
+  notify_format: "通知渠道",
+  chat_id: "Telegram Chat ID",
+  listen: "回调监听地址",
+  token: "回调令牌",
+  backend: "存储方式",
+  max_size_mb: "容量上限 (MB)",
+  max_entries: "最大条数",
+  auto_prune: "自动清理",
+  ttl: "有效期",
+  prune_orphans_after: "孤儿保留期",
+  hit_ttl: "命中有效期",
+  miss_ttl: "未命中有效期",
+  negative_cache: "缓存未命中",
+  auto_refresh_on_stale_id: "ID 过期时刷新",
+  level: "日志级别",
+  format: "格式",
+  file_enabled: "写入文件",
+  max_files: "保留文件数",
+  channel: "更新通道",
+  allow_prerelease: "允许预览版",
+  mirror: "镜像地址",
 }
-for(const [name,title] of Object.entries({trackers:"Tracker",categories:"分类",tags:"标签",paths:"路径"})){
-  labels["include_"+name]="包含"+title;labels["exclude_"+name]="排除"+title
+for (const [name, title] of Object.entries({
+  trackers: "Tracker",
+  categories: "分类",
+  tags: "标签",
+  paths: "路径",
+})) {
+  labels["include_" + name] = "包含" + title
+  labels["exclude_" + name] = "排除" + title
 }
-const options:Data={
-  type:"qbittorrent transmission deluge rtorrent",mode:"api local webdav ftp ftps sftp ssh",
-  takeover_mode:"update_tracker replace",skip_checking:"auto always never",layout_mismatch_policy:"auto_rename recheck_paused skip",content_layout:"original subfolder no_subfolder",
-  notify_format:"json telegram bark wechat feishu dingtalk discord",notify_on:"changes always failure success",
-  backend:"sqlite memory",level:"error warn info debug trace",format:"pretty json",channel:"stable dev"
+const options: Data = {
+  type: "qbittorrent transmission deluge rtorrent",
+  mode: "api local webdav ftp ftps sftp ssh",
+  takeover_mode: "update_tracker replace",
+  skip_checking: "auto always never",
+  layout_mismatch_policy: "auto_rename recheck_paused skip",
+  content_layout: "original subfolder no_subfolder",
+  notify_format: "json telegram bark wechat feishu dingtalk discord",
+  notify_on: "changes always failure success",
+  backend: "sqlite memory",
+  level: "error warn info debug trace",
+  format: "pretty json",
+  channel: "stable dev",
 }
-const titles={qbittorrent:"qBittorrent",transmission:"Transmission",deluge:"Deluge",rtorrent:"rTorrent",update_tracker:"更新 Tracker",replace:"替换任务",auto_rename:"自动重命名",recheck_paused:"暂停并校验",skip:"跳过",local:"本机文件",api:"下载器 API",changes:"发生变化",always:"始终",failure:"失败",success:"成功",auto:"自动",never:"从不",json:"JSON",wechat:"企业微信",feishu:"飞书",dingtalk:"钉钉"}
-const secret=new Set("auth_key password headers proxy webhook chat_id token notify_proxy mirror".split(" "))
-const extra:Data={enabled:true,timeout:"15s",tls_skip_verify:false,pool_size:4,port:0,expected_user_id:0,remove_at_ratio:false,channel:"stable"}
-const hints:Data={auth_key:"只填密钥，不带 Bearer",upload_limit:"0 或 10MiB/s",max_add_per_run:"0 表示不限",link_dir:"下载器可见的绝对路径",url:"http://127.0.0.1:8080",interval:"例如 1h",min_size:"例如 50MiB",headers:'{"X-Header":"value"}'}
-function field(path:string){
-  const key=path.split(".").pop()!
-  const base=path.replace(/^clients\.\d+\.(seed\.)/,"$1")
-  const custom=base!==path
-  const own=get(path)
-  const fallback=(custom?get(base):undefined)??get(base,m.defaults)??extra[key]
-  const val=own??fallback??""
-  const title=labels[key]||key
-  const masked=secret.has(key)
-  const retained=own?.$keep
-  const defaultValue=retained?"":Array.isArray(val)?val.join(", "):typeof val==="object"?JSON.stringify(val):String(val)
-  function edit(value:string){
-    if(masked&&!value&&get(path,m.cfg.raw)?.$keep){put(path,{$keep:true},false);return}
-    if(key==="headers"){
-      try{put(path,value?JSON.parse(value):undefined,false)}catch{put(path,value,false)}
-    }else if(Array.isArray(fallback))put(path,value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),false)
-    else if(!value&&typeof fallback!=="string")put(path,undefined,false)
-    else if(typeof fallback==="number")put(path,Number.isFinite(+value)?+value:value,false)
-    else put(path,value||(["webhook","notify_proxy","proxy","mirror","listen","link_dir","chat_id","token"].includes(key)?undefined:""),false)
+const titles = {
+  qbittorrent: "qBittorrent",
+  transmission: "Transmission",
+  deluge: "Deluge",
+  rtorrent: "rTorrent",
+  update_tracker: "更新 Tracker",
+  replace: "替换任务",
+  auto_rename: "自动重命名",
+  recheck_paused: "暂停并校验",
+  skip: "跳过",
+  local: "本机文件",
+  api: "下载器 API",
+  changes: "发生变化",
+  always: "始终",
+  failure: "失败",
+  success: "成功",
+  auto: "自动",
+  never: "从不",
+  json: "JSON",
+  wechat: "企业微信",
+  feishu: "飞书",
+  dingtalk: "钉钉",
+}
+const secret = new Set(
+  "auth_key password headers proxy webhook chat_id token notify_proxy mirror".split(" "),
+)
+const extra: Data = {
+  enabled: true,
+  timeout: "15s",
+  tls_skip_verify: false,
+  pool_size: 4,
+  port: 0,
+  expected_user_id: 0,
+  remove_at_ratio: false,
+  channel: "stable",
+}
+const hints: Data = {
+  auth_key: "只填密钥，不带 Bearer",
+  upload_limit: "0 或 10MiB/s",
+  max_add_per_run: "0 表示不限",
+  link_dir: "下载器可见的绝对路径",
+  url: "http://127.0.0.1:8080",
+  interval: "例如 1h",
+  min_size: "例如 50MiB",
+  headers: '{"X-Header":"value"}',
+}
+function field(path: string) {
+  const key = path.split(".").pop()!
+  const base = path.replace(/^clients\.\d+\.(seed\.)/, "$1")
+  const custom = base !== path
+  const own = get(path)
+  const fallback = (custom ? get(base) : undefined) ?? get(base, m.defaults) ?? extra[key]
+  const val =
+    own ??
+    (key === "mode"
+      ? get(path.split(".torrent_source")[0] + ".type") === "qbittorrent"
+        ? "api"
+        : "local"
+      : fallback) ??
+    ""
+  const title = labels[key] || key
+  const masked = secret.has(key)
+  const retained = own?.$keep
+  const defaultValue =
+    retained || (!own && own !== 0 && ["expected_user_id", "port"].includes(key))
+      ? ""
+      : Array.isArray(val)
+        ? val.join(", ")
+        : typeof val === "object"
+          ? JSON.stringify(val)
+          : String(val)
+  function edit(value: string) {
+    if (masked && !value && get(path, m.cfg.raw)?.$keep) {
+      put(path, { $keep: true }, false)
+      return
+    }
+    if (key === "headers") {
+      try {
+        put(path, value ? JSON.parse(value) : undefined, false)
+      } catch {
+        put(path, value, false)
+      }
+    } else if (Array.isArray(fallback))
+      put(
+        path,
+        value
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        false,
+      )
+    else if (!value && typeof fallback !== "string") put(path, undefined, false)
+    else if (typeof fallback === "number")
+      put(path, Number.isFinite(+value) ? +value : value, false)
+    else
+      put(
+        path,
+        value ||
+          ([
+            "webhook",
+            "notify_proxy",
+            "proxy",
+            "mirror",
+            "listen",
+            "link_dir",
+            "chat_id",
+            "token",
+          ].includes(key)
+            ? undefined
+            : ""),
+        false,
+      )
   }
-  function select(v:string){
-    put(path,v,false)
-    if(key==="type"){
-      const c=path.slice(0,-4)
-      put(c+"torrent_source.mode",v==="qbittorrent"?"api":"local",false)
+  function select(v: string) {
+    put(path, v, false)
+    if (key === "type") {
+      const c = path.slice(0, -4)
+      put(c + "torrent_source.mode", v === "qbittorrent" ? "api" : "local", false)
     }
     refresh()
   }
-  const opts=options[key]?.split(" ").filter((v:string)=>v!=="api"||get(path.split(".torrent_source")[0]+".type")==="qbittorrent")
-  return <View class="gap-2">
-    <View class={row}><Text class={"text-sm font-medium "+ink}>{title}</Text>
-      {custom&&own===undefined?<Text class={muted}>继承全局</Text>:null}
-      {own!==undefined?<View role="button" onPress={()=>put(path,undefined)}><Text class="text-xs text-teal-600">{custom?"恢复继承":masked?"清除":"重置"}</Text></View>:null}
-    </View>
-    {opts?choice(val,opts,select,titles):typeof val==="boolean"?toggle(val,v=>put(path,v),title):
-    <Input accessibilityLabel={title} class={input} masked={masked} autoComplete="off" autoCapitalize="none" autoCorrect={false} defaultValue={defaultValue}
-      placeholder={retained?"已设置，留空保留":Array.isArray(val)?"用逗号分隔":hints[key]||"可选"} onChange={e=>edit(e.value)}/>}
-  </View>
-}
-function fields(prefix:string,names:string){
-  return <View class="gap-4">{names.split(" ").filter(Boolean).map(k=>field(prefix+"."+k))}</View>
-}
-function fold(title:string,body:()=>any){
-  const open=m.folds?.[title]
-  return <View class="gap-3"><View role="button" class="py-2" onPress={()=>{m.folds??={};m.folds[title]=!open;refresh()}}>
-    <Text class={"font-semibold "+ink}>{open?"−  ":"＋  "}{title}</Text>
-  </View>{open?body():null}</View>
-}
-function mapping(path:string,title:string){
-  const maps=get(path)||[]
-  return <View class="gap-3">{heading(title,"按最长目录前缀匹配。左侧填下载器路径，右侧填映射后的路径。")}
-    {maps.map((item:Data,i:number)=><View class="gap-2">
-      {["from","to"].map(k=><Input class={input} defaultValue={item[k]} placeholder={k==="from"?"下载器目录":"映射目录"} onChange={e=>put(path+"."+i+"."+k,e.value,false)}/>)}
-      {button("删除映射",()=>put(path,maps.filter((_:any,j:number)=>i!==j)))}
-    </View>)}
-    {button("添加映射",()=>put(path,[...maps,{from:"",to:""}]))}
-  </View>
-}
-export function account(){
-  return <View class={panel}>{heading("YemaPT 账号","个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。")}
-    {get("yemapt.auth_key_file")?<Text class={muted}>正在使用主机密钥文件</Text>:field("yemapt.auth_key")}
-    {field("yemapt.expected_user_id")}
-    {button("验证并绑定账号",()=>act(async()=>{
-      const r=await api("account",payload());put("yemapt.expected_user_id",r.user_id);say("已验证用户 "+r.user_id)
-    }))}
-    {fold("站点和连接参数",()=>fields("yemapt","host tracker_domains batch_size rate_limit_rps download_concurrency timeout max_retries retry_backoff proxy user_agent"))}
-  </View>
-}
-function policy(base="seed"){
-  const common="enable_cross_seed category tags upload_limit max_add_per_run add_paused"
-  const more=Object.keys(m.defaults.seed.policy).filter(k=>!common.split(" ").includes(k)&&!k.includes("takeover")&&!k.includes("foreign_users")&&!k.includes("replace_verify"))
-  return <View class={panel}>{heading(base==="seed"?"全局辅种策略":"独立辅种策略","列表整体覆盖，限速使用 10MiB/s 等单位。")}
-    {fields(base+".policy",common)}
-    {fold("任务筛选",()=>fields(base+".filter",Object.keys(m.defaults.seed.filter).join(" ")))}
-    {fold("布局、限速和高级选项",()=>fields(base+".policy",more.join(" ")+" link_dir throttle ratio_group group remove_at_ratio"))}
-    {fold("异号接管 · 谨慎启用",()=><View class="gap-4">
-      <Text class="text-rose-600">接管会改变任务归属。替换模式会移除原任务，仅操作获授权的下载器。</Text>
-      {fields(base+".policy","enable_takeover takeover_mode replace_verify_timeout ignore_foreign_users only_takeover_users takeover_extra_tags")}
-    </View>)}
-  </View>
-}
-export function add(){
-  let i=1
-  while(clients().some((c:Data)=>c.id==="nas-"+i))i++
-  m.index=clients().length
-  put("clients",[...clients(),{type:"qbittorrent",id:"nas-"+i,url:"http://127.0.0.1:8080",username:"admin"}])
-}
-export function downloader(wizard=false){
-  const index=Math.min(m.index,clients().length-1)
-  const c=clients()[index],base="clients."+index
-  const mode=c?.torrent_source?.mode||(c?.type==="qbittorrent"?"api":"local")
-  const selected=m.diagnostics[c?.id]
-  return <View class="gap-4">
-    <View class={row}>
-      {clients().map((v:Data,i:number)=>button(v.name||v.id||"未命名",()=>{m.index=i;refresh()},i===index?"primary":"plain"))}
-      {button("＋ 添加下载器",add)}
-    </View>
-    {c?<View class={panel}>
-      {heading("连接信息",selected?"检查通过 · "+selected.tasks+" 项任务，已抽检 "+selected.sampled+" 项":"容器内的 127.0.0.1 指向容器自身。")}
-      {fields(base,"type id name enabled url"+(c.type==="deluge"?"":" username")+" password")}
-      {fold("高级连接设置",()=>fields(base,"timeout tls_skip_verify headers"))}
-      {heading("种子元数据")}
-      {field(base+".torrent_source.mode")}
-      {mode!=="api"?<View class="gap-4">
-        {fields(base+".torrent_source",(mode==="local"?"":(mode==="webdav"?"url":"host port")+" username password pool_size ")+"root")}
-        {["ssh","sftp","ftps","webdav"].includes(mode)?<Text class={muted}>私钥、known_hosts 和 CA 文件请在主机配置中指定。</Text>:null}
-        {mapping(base+".torrent_source.path_mappings","种子路径映射")}
-      </View>:null}
-      {fold("数据目录",()=>mapping(base+".data_path_mappings","文件路径映射"))}
+  const opts = options[key]
+    ?.split(" ")
+    .filter(
+      (v: string) =>
+        v !== "api" || get(path.split(".torrent_source")[0] + ".type") === "qbittorrent",
+    )
+  return (
+    <View class="gap-2">
       <View class={row}>
-        {button("测试连接",()=>diagnostics(c.id),"primary")}
-        {button("移除下载器",()=>ask("移除下载器",c.id+" 将从配置移除。已有种子不受影响。",()=>{m.index=0;put("clients",clients().filter((_:any,j:number)=>j!==index))},"移除"))}
+        <Text class={"text-sm font-medium " + ink}>{title}</Text>
+        {custom && own === undefined ? <Text class={muted}>继承全局</Text> : null}
+        {own !== undefined && !["id", "type", "url"].includes(key) ? (
+          <View role="button" onPress={() => put(path, undefined)}>
+            <Text class="text-xs text-teal-600">
+              {custom ? "恢复继承" : masked ? "清除" : "重置"}
+            </Text>
+          </View>
+        ) : null}
       </View>
-    </View>:<Text class={muted}>添加一个下载器开始配置。</Text>}
-    {c&&!wizard?policy(base+".seed"):null}
-  </View>
-}
-export function settings(name:string){
-  if(name==="首次设置"){
-    const step=m.step||0
-    return <View class="gap-4">
-      {heading(["01   绑定账号","02   连接下载器","03   辅种偏好","04   检查与预演"][step],"按需填写，可随时返回。新建配置默认关闭自动巡检。")}
-      {[account,()=>downloader(true),()=>policy(),()=><View class={panel}>{heading("上线前检查","验证站点、下载器、文件访问与存储权限。预演会更新本地缓存，不会添加任务。")}{button("检查全部连接",()=>diagnostics())}</View>][step]()}
-      <View class={row}>
-        {step?button("上一步",()=>{m.step=step-1;refresh()}):null}
-        {step<3?button("下一步",()=>{m.step=step+1;if(!clients().length)add();refresh()},"primary"):
-        button("保存并预演",()=>save(()=>m.preview()),"primary")}
-      </View>
+      {opts ? (
+        choice(val, opts, select, titles)
+      ) : typeof val === "boolean" ? (
+        toggle(val, (v) => put(path, v), title)
+      ) : (
+        <Input
+          accessibilityLabel={title}
+          class={input}
+          masked={masked}
+          autoComplete="off"
+          autoCapitalize="none"
+          autoCorrect={false}
+          defaultValue={defaultValue}
+          placeholder={
+            retained ? "已设置，留空保留" : Array.isArray(val) ? "用逗号分隔" : hints[key] || "可选"
+          }
+          onChange={(e) => edit(e.value)}
+        />
+      )}
     </View>
-  }
-  if(name==="下载器")return downloader()
-  if(name==="辅种策略")return policy()
-  if(name==="自动巡检")return <View class={panel}>
-    {heading("定时任务","使用 ympt daemon --web 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。")}
-    {fields("daemon.tasks.seed","enabled interval jitter run_on_start")}
-    {button("立即巡检并预演",()=>m.preview())}
-    {fold("下载器事件回调",()=>fields("daemon","listen token"))}
-  </View>
-  if(name==="消息通知")return <View class={panel}>
-    {heading("出站通知","测试将发送一条实际通知，保存后由守护进程使用。")}
-    {fields("daemon","notify_format notify_on webhook"+(get("daemon.notify_format")==="telegram"?" chat_id":"")+" notify_proxy")}
-    {button("发送测试通知",()=>ask("测试通知","向当前配置的地址发送一条测试消息。",async()=>{await api("notify",payload());say("测试已发送")},"发送"))}
-  </View>
-  if(name==="缓存管理")return <View class={panel}>
-    {heading("缓存策略")}
-    {fields("cache","enabled backend max_size_mb max_entries auto_prune")}
-    {["local_pieces","pt_pieces","client_trackers"].map((k,i)=>fold(["本地分片","站点索引","Tracker"][i],()=>fields("cache."+k,Object.keys(m.defaults.cache[k]).join(" "))))}
-  </View>
-  return <View class="gap-4">
-    {account()}
+  )
+}
+function fields(prefix: string, names: string) {
+  return (
+    <View class="gap-4">
+      {names
+        .split(" ")
+        .filter(Boolean)
+        .map((k) => field(prefix + "." + k))}
+    </View>
+  )
+}
+function fold(title: string, body: () => any) {
+  const open = m.folds?.[title]
+  return (
+    <View class="gap-3">
+      <View
+        role="button"
+        class="py-2"
+        onPress={() => {
+          m.folds ??= {}
+          m.folds[title] = !open
+          refresh()
+        }}
+      >
+        <Text class={"font-semibold " + ink}>
+          {open ? "−  " : "＋  "}
+          {title}
+        </Text>
+      </View>
+      {open ? body() : null}
+    </View>
+  )
+}
+function mapping(path: string, title: string) {
+  const maps = Array.isArray(get(path)) ? get(path) : []
+  return (
+    <View class="gap-3">
+      {heading(title, "按最长目录前缀匹配。左侧填下载器路径，右侧填映射后的路径。")}
+      {maps.map((item: Data, i: number) => (
+        <View class="gap-2">
+          {["from", "to"].map((k) => (
+            <Input
+              class={input}
+              defaultValue={item[k]}
+              placeholder={k === "from" ? "下载器目录" : "映射目录"}
+              onChange={(e) => put(path + "." + i + "." + k, e.value, false)}
+            />
+          ))}
+          {button("删除映射", () =>
+            put(
+              path,
+              maps.filter((_: any, j: number) => i !== j),
+            ),
+          )}
+        </View>
+      ))}
+      {button("添加映射", () => put(path, [...maps, { from: "", to: "" }]))}
+    </View>
+  )
+}
+export function account() {
+  return (
     <View class={panel}>
-      {heading("服务设置","密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
-      {fields("logging","level format file_enabled max_files")}
-      {fold("更新偏好",()=>fields("upgrade","channel allow_prerelease proxy mirror"))}
-      {m.cfg.backup?button("恢复上次备份",()=>ask("恢复配置","当前文件将替换为上次保存前的版本，可能恢复自动巡检和异号接管。",async()=>{
-        configure(await api("config/restore",{revision:m.cfg.revision,confirm:true}));say("已恢复备份")
-      },"恢复")):null}
+      {heading("YemaPT 账号", "个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。")}
+      {get("yemapt.auth_key_file") ? (
+        <Text class={muted}>正在使用主机密钥文件</Text>
+      ) : (
+        field("yemapt.auth_key")
+      )}
+      {field("yemapt.expected_user_id")}
+      {button("验证并绑定账号", () =>
+        act(async () => {
+          const r = await api("account", payload())
+          put("yemapt.expected_user_id", r.user_id)
+          say("已验证用户 " + r.user_id)
+        }),
+      )}
+      {fold("站点和连接参数", () =>
+        fields(
+          "yemapt",
+          "host tracker_domains batch_size rate_limit_rps download_concurrency timeout max_retries retry_backoff proxy user_agent",
+        ),
+      )}
     </View>
-  </View>
+  )
+}
+function policy(base = "seed") {
+  const common = "enable_cross_seed category tags upload_limit max_add_per_run add_paused"
+  const more = Object.keys(m.defaults.seed.policy).filter(
+    (k) =>
+      !common.split(" ").includes(k) &&
+      !k.includes("takeover") &&
+      !k.includes("foreign_users") &&
+      !k.includes("replace_verify"),
+  )
+  return (
+    <View class={panel}>
+      {heading(
+        base === "seed" ? "全局辅种策略" : "独立辅种策略",
+        "列表整体覆盖，限速使用 10MiB/s 等单位。",
+      )}
+      {fields(base + ".policy", common)}
+      {fold("任务筛选", () =>
+        fields(base + ".filter", Object.keys(m.defaults.seed.filter).join(" ")),
+      )}
+      {fold("布局、限速和高级选项", () =>
+        fields(
+          base + ".policy",
+          more.join(" ") + " link_dir throttle ratio_group group remove_at_ratio",
+        ),
+      )}
+      {fold("异号接管 · 谨慎启用", () => (
+        <View class="gap-4">
+          <Text class="text-rose-600">
+            接管会改变任务归属。替换模式会移除原任务，仅操作获授权的下载器。
+          </Text>
+          {fields(
+            base + ".policy",
+            "enable_takeover takeover_mode replace_verify_timeout ignore_foreign_users only_takeover_users takeover_extra_tags",
+          )}
+        </View>
+      ))}
+    </View>
+  )
+}
+export function add() {
+  let i = 1
+  while (clients().some((c: Data) => c.id === "nas-" + i)) i++
+  m.index = clients().length
+  put("clients", [
+    ...clients(),
+    { type: "qbittorrent", id: "nas-" + i, url: "http://127.0.0.1:8080", username: "admin" },
+  ])
+}
+export function downloader(wizard = false) {
+  const index = Math.min(m.index, clients().length - 1)
+  const c = clients()[index],
+    base = "clients." + index
+  const mode = c?.torrent_source?.mode || (c?.type === "qbittorrent" ? "api" : "local")
+  const selected = m.diagnostics[c?.id]
+  return (
+    <View class="gap-4">
+      <View class={row}>
+        {clients().map((v: Data, i: number) =>
+          button(
+            v.name || v.id || "未命名",
+            () => {
+              m.index = i
+              refresh()
+            },
+            i === index ? "primary" : "plain",
+          ),
+        )}
+        {button("＋ 添加下载器", add)}
+      </View>
+      {c ? (
+        <View class={panel}>
+          {heading(
+            "连接信息",
+            selected
+              ? "检查通过 · " + selected.tasks + " 项任务，已抽检 " + selected.sampled + " 项"
+              : "容器内的 127.0.0.1 指向容器自身。",
+          )}
+          {fields(
+            base,
+            "type id name enabled url" + (c.type === "deluge" ? "" : " username") + " password",
+          )}
+          {fold("高级连接设置", () => fields(base, "timeout tls_skip_verify headers"))}
+          {heading("种子元数据")}
+          {field(base + ".torrent_source.mode")}
+          {mode !== "api" ? (
+            <View class="gap-4">
+              {fields(
+                base + ".torrent_source",
+                (mode === "local"
+                  ? ""
+                  : (mode === "webdav" ? "url" : "host port") + " username password pool_size ") +
+                  "root",
+              )}
+              {["ssh", "sftp", "ftps", "webdav"].includes(mode) ? (
+                <Text class={muted}>私钥、known_hosts 和 CA 文件请在主机配置中指定。</Text>
+              ) : null}
+              {mapping(base + ".torrent_source.path_mappings", "种子路径映射")}
+            </View>
+          ) : null}
+          {fold("数据目录", () => mapping(base + ".data_path_mappings", "文件路径映射"))}
+          <View class={row}>
+            {button("测试连接", () => diagnostics(c.id), "primary")}
+            {button("移除下载器", () =>
+              ask(
+                "移除下载器",
+                c.id + " 将从配置移除。已有种子不受影响。",
+                () => {
+                  m.index = 0
+                  put(
+                    "clients",
+                    clients().filter((_: any, j: number) => j !== index),
+                  )
+                },
+                "移除",
+              ),
+            )}
+          </View>
+        </View>
+      ) : (
+        <Text class={muted}>添加一个下载器开始配置。</Text>
+      )}
+      {c && !wizard ? policy(base + ".seed") : null}
+    </View>
+  )
+}
+export function settings(name: string) {
+  if (name === "首次设置") {
+    const step = m.step || 0
+    return (
+      <View class="gap-4">
+        {heading(
+          ["01   绑定账号", "02   连接下载器", "03   辅种偏好", "04   检查与预演"][step],
+          "按需填写，可随时返回。新建配置默认关闭自动巡检。",
+        )}
+        {[
+          account,
+          () => downloader(true),
+          () => policy(),
+          () => (
+            <View class={panel}>
+              {heading(
+                "上线前检查",
+                "验证站点、下载器、文件访问与存储权限。预演会更新本地缓存，不会添加任务。",
+              )}
+              {button("检查全部连接", () => diagnostics())}
+            </View>
+          ),
+        ][step]()}
+        <View class={row}>
+          {step
+            ? button("上一步", () => {
+                m.step = step - 1
+                refresh()
+              })
+            : null}
+          {step < 3
+            ? button(
+                "下一步",
+                () => {
+                  m.step = step + 1
+                  if (!clients().length) add()
+                  refresh()
+                },
+                "primary",
+              )
+            : button("保存并预演", () => save(() => m.preview()), "primary")}
+        </View>
+      </View>
+    )
+  }
+  if (name === "下载器") return downloader()
+  if (name === "辅种策略") return policy()
+  if (name === "自动巡检")
+    return (
+      <View class={panel}>
+        {heading(
+          "定时任务",
+          "使用 ympt daemon --web 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。",
+        )}
+        {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
+        <View class={row}>
+          {button("先预演", () => m.preview())}
+          {m.state.daemon === "active" && m.state.next > 0
+            ? button(
+                "立即巡检",
+                () =>
+                  ask(
+                    "立即巡检",
+                    "按已生效的策略执行整轮任务，可能自动添加或接管种子。未保存的修改不参与本轮。",
+                    async () => {
+                      await api("daemon/run", { confirm: true, revision: m.cfg.revision })
+                      say("已提交巡检，请在执行记录查看结果")
+                    },
+                    "开始巡检",
+                  ),
+                "primary",
+              )
+            : null}
+        </View>
+        {fold("下载器事件回调", () => fields("daemon", "listen token"))}
+      </View>
+    )
+  if (name === "消息通知")
+    return (
+      <View class={panel}>
+        {heading("出站通知", "测试将发送一条实际通知，保存后由守护进程使用。")}
+        {fields(
+          "daemon",
+          "notify_format notify_on webhook" +
+            (get("daemon.notify_format") === "telegram" ? " chat_id" : "") +
+            " notify_proxy",
+        )}
+        {button("发送测试通知", () =>
+          ask(
+            "测试通知",
+            "向当前配置的地址发送一条测试消息。",
+            async () => {
+              await api("notify", payload())
+              say("测试已发送")
+            },
+            "发送",
+          ),
+        )}
+      </View>
+    )
+  if (name === "缓存管理")
+    return (
+      <View class={panel}>
+        {heading("缓存策略")}
+        {fields("cache", "enabled backend max_size_mb max_entries auto_prune")}
+        {["local_pieces", "pt_pieces", "client_trackers"].map((k, i) =>
+          fold(["本地分片", "站点索引", "Tracker"][i], () =>
+            fields("cache." + k, Object.keys(m.defaults.cache[k]).join(" ")),
+          ),
+        )}
+      </View>
+    )
+  return (
+    <View class="gap-4">
+      {account()}
+      <View class={panel}>
+        {heading("服务设置", "密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
+        {fields("logging", "level format file_enabled max_files")}
+        {fold("更新偏好", () => fields("upgrade", "channel allow_prerelease proxy mirror"))}
+        {m.cfg.backup
+          ? button("恢复上次备份", () =>
+              ask(
+                "恢复配置",
+                "当前文件将替换为上次保存前的版本，可能恢复自动巡检和异号接管。",
+                async () => {
+                  configure(
+                    await api("config/restore", { revision: m.cfg.revision, confirm: true }),
+                  )
+                  say("已恢复备份")
+                },
+                "恢复",
+              ),
+            )
+          : null}
+      </View>
+    </View>
+  )
 }

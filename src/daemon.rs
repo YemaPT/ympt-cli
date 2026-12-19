@@ -206,6 +206,10 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                 delay(task)
             };
         first = false;
+        #[cfg(feature = "web")]
+        let managed = matches!(cli.command, Command::Daemon { web: true, .. });
+        #[cfg(feature = "web")]
+        let revision = managed.then(|| crate::web::revision(&last));
         let mut queued = Vec::new();
         while !STOP.load(Ordering::Relaxed) {
             if queued.is_empty()
@@ -214,7 +218,11 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
                 queued = h.drain()
             }
             #[cfg(feature = "web")]
-            crate::web::schedule(task.enabled.then_some(due), &last, marker.exists());
+            if let Some(rev) = &revision
+                && crate::web::schedule(task.enabled.then_some(due), rev, marker.exists())
+            {
+                due = Instant::now()
+            }
             let full = task.enabled && Instant::now() >= due;
             if full || !queued.is_empty() {
                 let run = (|| -> Result<bool> {

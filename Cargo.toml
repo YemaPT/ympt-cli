@@ -6,7 +6,7 @@ edition = "2024"
 rust-version = "1.89"
 readme = "README.md"
 homepage = "https://yemapt.github.io/ympt-cli/"
-include = ["src/**", "ui/web.tar.gz", "ui/NSH-LICENSE", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
+include = ["src/**", "ui/*.tsx", "ui/*.json", "ui/logo.png", "ui/package.py", "ui/web.*", "ui/NSH-LICENSE", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
 keywords = ["bittorrent", "cli", "cross-seed"]
 categories = ["command-line-utilities"]
 description = "YemaPT 辅种与定时巡检"
@@ -14,9 +14,10 @@ repository = "https://github.com/YemaPT/ympt-cli"
 
 [features]
 default = ["web"]
-web = ["dep:axum", "dep:getrandom", "tokio/sync"]
+web = ["dep:axum", "dep:futures-util", "dep:getrandom", "tokio/sync"]
 
 [dependencies]
+futures-util = {version="0.3", optional=true, default-features=false, features=["std"]}
 axum = {version="0.8", optional=true, default-features=false, features=["http1","tokio","json"]}
 getrandom = {version="0.4", optional=true}
 anyhow = "1"

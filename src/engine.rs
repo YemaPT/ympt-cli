@@ -119,6 +119,7 @@ struct Job {
 }
 #[derive(Default)]
 struct Report {
+    web_account: Option<u64>,
     rows: Vec<Value>,
     scanned: usize,
     added: usize,
@@ -135,6 +136,10 @@ impl Report {
         let n = self.rows.len();
         self.rows
             .push(json!({"client":client,"info_hash":t.hash,"name":t.name,"status":status}));
+        if let Some(uid) = self.web_account {
+            self.rows[n]["account_id"] = json!(uid);
+            self.rows[n]["size"] = json!(t.size);
+        }
         if status == "repair" {
             self.rows[n]["progress_percent"] = json!(t.progress_percent);
         }
@@ -696,6 +701,10 @@ fn execute_repairs(s: &Sessions, db: &Db, uid: u64, jobs: &[Job], r: &mut Report
         let result = match bt.repair_source(&job.task, target, &job.pieces, uid) {
             Ok(()) => "recheck_requested",
             Err(e) => {
+                if r.web_account.is_some() {
+                    r.rows[job.row]["reason"] =
+                        json!("修复未完成，请核对原种和本站任务的实时进度及校验状态");
+                }
                 r.error(e.context(format!(
                     "{} {} 修复失败，请检查下载器任务状态",
                     client, target.hash
@@ -732,6 +741,7 @@ fn execute(
             }
             let bt = &s.clients[j.idx];
             let client = &bt.c.id;
+            let mut stage = "获取目标种子失败，请核对账号权限和站点收录状态";
             let action = (|| -> Result<_> {
                 let mut id = j.id;
                 let torrent = match result {
@@ -752,6 +762,7 @@ fn execute(
                     }
                     x => x?,
                 };
+                stage = "记录元数据失败，请检查缓存库写入权限";
                 db.remember(&j.pieces, id, &torrent.files, torrent.multi)?;
                 db.put_local(
                     &torrent.hash,
@@ -773,6 +784,7 @@ fn execute(
                 }
                 db.invalidate(client, &j.task.hash)?;
                 db.invalidate(client, &torrent.hash)?;
+                stage = "下载器写入失败，请核对任务状态、目录映射和下载器权限";
                 let result = bt.inject(&j.task, &torrent, j.takeover);
                 last = Some(Instant::now());
                 result
@@ -787,6 +799,9 @@ fn execute(
                     out
                 }
                 Err(e) => {
+                    if r.web_account.is_some() {
+                        r.rows[j.row]["reason"] = json!(stage);
+                    }
                     r.error(e.context(format!(
                         "{} {} 执行失败，请核对下载器任务状态",
                         client, j.task.hash
@@ -818,6 +833,7 @@ pub(crate) fn run_checked(
     let uid = s.api.user()?;
     let mut r = Report {
         failed: s.missing,
+        web_account: trigger.starts_with("web").then_some(uid),
         ..Report::default()
     };
     let mut jobs = if args.repairing() {
@@ -862,6 +878,7 @@ pub(crate) fn run_checked(
                             "uid",
                             "status",
                             "source_hash",
+                            "account_id",
                         ]
                         .iter()
                         .all(|key| row[*key] == actual[*key])

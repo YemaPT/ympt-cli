@@ -12,6 +12,7 @@ pub fn progress(stage: &str, done: usize, total: usize) {
         if let Some(app) = slot.borrow().upgrade()
             && let Ok(mut q) = app.jobs.lock()
         {
+            changed();
             q.job["progress"] = json!({"stage":stage,"done":done,"total":total});
         }
     })
@@ -129,7 +130,7 @@ pub(super) fn start(app: &Arc<App>, body: Value) -> Result<Value> {
     let work = plan(&body, &queue.job, settings::read(&app.path)?)?;
     let mut id = [0u8; 16];
     getrandom::fill(&mut id).map_err(|_| anyhow::anyhow!("创建任务失败"))?;
-    let info = json!({"id":hex::encode(id),"state":"running","kind":work.kind,"tracker":work.args.tracker,"revision":settings::revision(&work.source),"started":db::now()});
+    let info = json!({"id":hex::encode(id),"state":"running","kind":work.kind,"operation":body["operation"].as_str(),"tracker":work.args.tracker,"revision":settings::revision(&work.source),"started":db::now()});
     let app = Arc::clone(app);
     let worker = thread::Builder::new()
         .name("ympt-job".into())
@@ -137,6 +138,7 @@ pub(super) fn start(app: &Arc<App>, body: Value) -> Result<Value> {
             CURRENT.with(|slot| slot.replace(Arc::downgrade(&app)));
             let result = execute(&app, work);
             if let Ok(mut q) = app.jobs.lock() {
+                changed();
                 q.job["finished"] = json!(db::now());
                 match result {
                     Ok(report) => {
@@ -165,13 +167,18 @@ fn execute(app: &App, work: Work) -> Result<Value> {
         settings::read(&app.path)? == work.source,
         "文件已改变，请重新加载"
     );
-    let cfg = Config::parse(&work.source)?;
+    let mut cfg = Config::parse(&work.source)?;
     cfg.require(&args.client)?;
+    // An approved target must not be silently replaced by a newly indexed id.
+    if work.approved.is_some() {
+        cfg.cache.pt_pieces.auto_refresh_on_stale_id = false;
+    }
     if work.kind == "links" {
         return links::audit(&cfg);
     }
     progress("连接下载器", 0, 1);
-    let mut sessions = Sessions::open(&cfg, &args.client, work.approved.is_some())?;
+    let mut sessions = Sessions::open(&cfg, &args.client, work.approved.is_some())
+        .context("无法连接下载器，请先测试连接")?;
     if work.kind == "inspect" {
         return sessions.check();
     }
@@ -189,7 +196,16 @@ fn execute(app: &App, work: Work) -> Result<Value> {
             "web"
         },
         work.approved.as_deref(),
-    )?;
+    )
+    .map_err(|e| {
+        if e.is::<http::WrongAccount>() || e.to_string() == "任务状态已改变，请重新预演"
+        {
+            e
+        } else {
+            diagnose(&e);
+            anyhow::anyhow!("扫描失败，请检查账号、下载器、种子来源和主机日志")
+        }
+    })?;
     log("info", &format!("Web 任务 {}", report["summary"]));
     Ok(report)
 }

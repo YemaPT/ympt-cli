@@ -7,7 +7,42 @@ use std::{
 
 static DUE: AtomicI64 = AtomicI64::new(0);
 static LOADED: Mutex<String> = Mutex::new(String::new());
-pub fn schedule(due: Option<Instant>, source: &str, valid: bool) {
+static REQUEST: Mutex<Option<String>> = Mutex::new(None);
+static EVENTS: LazyLock<tokio::sync::watch::Sender<()>> =
+    LazyLock::new(|| tokio::sync::watch::channel(()).0);
+static STREAMS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+pub fn changed() {
+    let _ = EVENTS.send(());
+}
+pub(super) fn events() -> Response {
+    use axum::response::{Sse, sse::Event};
+    let Ok(permit) = STREAMS.try_acquire() else {
+        return error(StatusCode::TOO_MANY_REQUESTS, "实时连接过多");
+    };
+    let stream = futures_util::stream::unfold(
+        (EVENTS.subscribe(), permit, 0usize),
+        |(mut receiver, permit, count)| async move {
+            if count >= 120 || STOP.load(Ordering::Relaxed) {
+                return None;
+            }
+            let event = if count == 0 {
+                "ready"
+            } else {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                match tokio::time::timeout(Duration::from_secs(2), receiver.changed()).await {
+                    Ok(_) => "changed",
+                    Err(_) => "ping",
+                }
+            };
+            Some((
+                Ok::<_, std::convert::Infallible>(Event::default().data(event)),
+                (receiver, permit, count + 1),
+            ))
+        },
+    );
+    ([("x-accel-buffering", "no")], Sse::new(stream)).into_response()
+}
+pub fn schedule(due: Option<Instant>, source: &str, valid: bool) -> bool {
     DUE.store(
         due.map(|d| {
             db::now().saturating_add(d.saturating_duration_since(Instant::now()).as_millis() as i64)
@@ -19,24 +54,42 @@ pub fn schedule(due: Option<Instant>, source: &str, valid: bool) {
         && let Ok(mut loaded) = LOADED.lock()
         && *loaded != source
     {
-        source.clone_into(&mut loaded)
+        source.clone_into(&mut loaded);
+        changed();
     }
+    let requested = REQUEST.lock().ok().and_then(|mut pending| pending.take());
+    valid && due.is_some() && requested.as_deref() == Some(source)
 }
 pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
     let src = settings::read(&app.path)?;
-    if route == "GET status" {
+    if matches!(route, "GET status" | "POST daemon/run") {
         let loaded = LOADED.lock().map_err(|_| anyhow::anyhow!("调度状态异常"))?;
+        let rev = settings::revision(&src);
         let status = if !app.daemon {
             "off"
         } else if loaded.is_empty() {
             "waiting"
-        } else if *loaded == src && app.home.join("healthy").exists() {
+        } else if *loaded == rev && app.home.join("healthy").exists() {
             "active"
         } else {
             "pending"
         };
+        if route == "POST daemon/run" {
+            ensure!(
+                status == "active" && DUE.load(Ordering::Relaxed) > 0,
+                "请启用巡检并等待配置加载"
+            );
+            ensure!(
+                body["confirm"] == true && body["revision"] == *loaded,
+                "配置已改变，请重新加载并确认"
+            );
+            let mut pending = REQUEST.lock().map_err(|_| anyhow::anyhow!("调度异常"))?;
+            ensure!(pending.is_none(), "巡检正在执行");
+            *pending = Some(loaded.clone());
+            return Ok(json!({"accepted":true}));
+        }
         return Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"daemon":status,"next":DUE.load(Ordering::Relaxed),"revision":settings::revision(&src)}),
+            json!({"version":env!("CARGO_PKG_VERSION"),"daemon":status,"next":DUE.load(Ordering::Relaxed),"revision":rev}),
         );
     }
     let cfg = Config::parse(&src)?;

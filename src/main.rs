@@ -92,6 +92,26 @@ fn level(s: &str) -> u8 {
     }
 }
 fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<()> {
+    set_logger(LogOptions::from(cli), home, path, c)
+}
+#[derive(Clone, Copy)]
+struct LogOptions {
+    verbose: u8,
+    json: bool,
+    quiet: bool,
+    color: bool,
+}
+impl From<&Cli> for LogOptions {
+    fn from(cli: &Cli) -> Self {
+        Self {
+            verbose: cli.verbose,
+            json: cli.json,
+            quiet: cli.quiet,
+            color: cli.color == "always" || cli.color == "auto" && std::io::stderr().is_terminal(),
+        }
+    }
+}
+fn set_logger(cli: LogOptions, home: &Path, path: &Path, c: Option<&Config>) -> Result<()> {
     let l = c.map(|c| &c.logging);
     let dir = l
         .filter(|x| x.file_enabled)
@@ -111,7 +131,7 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
         },
         json: cli.json || l.is_some_and(|x| x.format == "json"),
         quiet: cli.quiet,
-        color: cli.color == "always" || cli.color == "auto" && std::io::stderr().is_terminal(),
+        color: cli.color,
         max: l.map_or(14, |x| x.max_files),
         date: String::new(),
         file: None,
@@ -131,6 +151,8 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>, console: bool)
     if level(kind) > l.level {
         return;
     }
+    #[cfg(feature = "web")]
+    web::changed();
     let now = jiff::ZonedDateTime::now();
     let msg = msg.replace('\x1b', "");
     let line = if l.json {

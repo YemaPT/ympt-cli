@@ -13,9 +13,12 @@ pub(super) fn read(path: &Path) -> Result<String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(EMPTY.into()),
         Err(e) => return Err(e.into()),
     }
-    Ok(fs::read_to_string(path)?)
+    let mut src = String::new();
+    File::open(path)?.take(MAX + 1).read_to_string(&mut src)?;
+    ensure!(src.len() <= MAX as usize, "配置超过 1 MiB");
+    Ok(src)
 }
-pub(super) fn revision(src: &str) -> String {
+pub(crate) fn revision(src: &str) -> String {
     hex::encode(Sha256::digest(src.as_bytes()))
 }
 
@@ -32,8 +35,12 @@ pub(super) fn safe_error(e: &anyhow::Error) -> String {
     if e.is::<std::fs::TryLockError>() {
         return "另一个任务正在执行，请稍后重试".into();
     }
+    if e.is::<rusqlite::Error>() {
+        return "缓存数据库不可用，请检查权限和占用情况".into();
+    }
     let msg = e.to_string();
     if msg.contains("://")
+        || msg.contains(['?', '&', '\r'])
         || msg.contains('\n')
         || msg.len() > 350
         || !msg.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
@@ -133,6 +140,33 @@ fn restore(v: &mut Value, old: &Value) -> Result<()> {
     }
     Ok(())
 }
+// Reusing a saved secret against a new peer can disclose it without ever
+// showing it in the editor. This applies equally to online diagnostics.
+fn check_destinations(old: &Config, new: &Config) -> Result<()> {
+    let retained = |before: &str, after: &str| !before.is_empty() && before == after;
+    ensure!(
+        old.yemapt.host == new.yemapt.host || !retained(&old.yemapt.auth_key, &new.yemapt.auth_key),
+        "变更站点地址时需要更换 API 密钥"
+    );
+    for c in &new.clients {
+        if let Some(prev) = old.clients.iter().find(|x| x.id == c.id) {
+            ensure!(
+                c.url == prev.url
+                    || (!retained(&prev.password, &c.password)
+                        && (c.headers.is_empty() || c.headers != prev.headers)),
+                "变更下载器地址时请清除或更换原密码和请求头"
+            );
+            let a = &prev.torrent_source;
+            let b = &c.torrent_source;
+            ensure!(
+                (a.host == b.host && a.url == b.url && a.port == b.port && a.mode == b.mode)
+                    || !retained(&a.password, &b.password),
+                "变更种子来源时请清除或更换原密码"
+            );
+        }
+    }
+    Ok(())
+}
 fn backup(app: &App) -> PathBuf {
     let mut name = app.path.as_os_str().to_owned();
     name.push(".web.bak");
@@ -196,7 +230,9 @@ fn render(src: &str, old: &Value, new: &Value) -> Result<String> {
 }
 pub(super) fn view(app: &App) -> Result<Value> {
     let src = read(&app.path)?;
-    let mut raw = parse(&src)?;
+    let parsed = parse(&src);
+    let broken = parsed.is_err();
+    let mut raw = parsed.unwrap_or_else(|_| json!({}));
     redact(&mut raw);
     let defaults: Value = serde_saphyr::from_str(include_str!("../defaults.yaml"))?;
     let overrides = std::env::vars_os()
@@ -205,7 +241,7 @@ pub(super) fn view(app: &App) -> Result<Value> {
         .collect::<Vec<_>>();
     let warning = Config::parse(&src).err().map(|e| safe_error(&e));
     Ok(
-        json!({"revision":revision(&src),"raw":raw,"defaults":defaults,"backup":backup(app).is_file(),"overrides":overrides,"warning":warning,"new":!app.path.exists()||src==EMPTY||src==init::TEMPLATE}),
+        json!({"revision":revision(&src),"raw":raw,"defaults":defaults,"backup":backup(app).is_file(),"overrides":overrides,"broken":broken,"warning":warning,"new":!app.path.exists()||src==EMPTY||src==init::TEMPLATE}),
     )
 }
 pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
@@ -226,6 +262,9 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
         render(&current, &old, &raw)?
     };
     let cfg = Config::parse(&candidate)?;
+    if !restoring && let Ok(old) = Config::parse(&current) {
+        check_destinations(&old, &cfg)?
+    }
     match route {
         "POST config/validate" => {
             return Ok(
@@ -266,6 +305,9 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
     }
     ensure!(body["confirm"] == true, "请确认保存");
     let _guard = lock(&app.home.join("web-config.lock"))?;
+    if restoring {
+        ensure!(read(&backup(app))? == candidate, "备份已改变，请重新加载")
+    }
     let _write = lock(&app.home.join("seed.lock"))?;
     ensure!(read(&app.path)? == current, "文件已改变，请重新加载");
     if candidate != current || !app.path.exists() {
@@ -273,6 +315,10 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
             atomic(&backup(app), &current)?
         }
         atomic(&app.path, &candidate)?;
+    }
+    if !app.daemon {
+        set_logger(app.log_options, &app.home, &app.path, Some(&cfg))
+            .context("已保存配置，但日志设置未生效，请检查主机权限")?;
     }
     view(app)
 }

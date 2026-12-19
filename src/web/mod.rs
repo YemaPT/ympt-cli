@@ -14,7 +14,8 @@ mod jobs;
 mod monitor;
 mod settings;
 pub use jobs::progress;
-pub use monitor::schedule;
+pub use monitor::{changed, schedule};
+pub(crate) use settings::revision;
 
 type Assets = HashMap<String, Bytes>;
 struct App {
@@ -26,6 +27,7 @@ struct App {
     workers: Arc<tokio::sync::Semaphore>,
     jobs: Mutex<jobs::Queue>,
     daemon: bool,
+    log_options: LogOptions,
 }
 
 fn load_assets() -> Result<Assets> {
@@ -53,6 +55,7 @@ fn asset(files: &Assets, path: &str) -> Response {
         Some("wasm") => "application/wasm",
         Some("webmanifest") => "application/manifest+json",
         Some("txt") => "text/plain",
+        Some("png") => "image/png",
         _ => "application/octet-stream",
     };
     ([("content-type", mime)], data.clone()).into_response()
@@ -106,6 +109,9 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
         .is_some_and(|v| bool::from(v.as_bytes().ct_eq(app.authorization.as_bytes())))
     {
         return error(StatusCode::UNAUTHORIZED, "请输入正确的管理令牌");
+    }
+    if req.method() == "GET" && endpoint == "events" {
+        return monitor::events();
     }
     let route = format!("{} {}", req.method(), endpoint);
     let Ok(permit) = app.workers.clone().try_acquire_owned() else {
@@ -164,9 +170,8 @@ impl App {
             | "POST notify" => settings::change(self, route, body),
             "GET jobs" => jobs::current(self),
             "POST jobs" => jobs::start(self, body),
-            "GET status" | "GET logs" | "GET history" | "GET cache" | "POST cache/clear" => {
-                monitor::read(self, route, &body)
-            }
+            "POST daemon/run" | "GET status" | "GET logs" | "GET history" | "GET cache"
+            | "POST cache/clear" => monitor::read(self, route, &body),
             _ => anyhow::bail!("未知接口或请求方法"),
         }
     }
@@ -196,7 +201,10 @@ fn credentials(home: &Path, addr: SocketAddr) -> Result<String> {
             );
         }
         eprintln!("管理令牌文件 {}", path.display());
-        fs::read_to_string(&path)?.trim().to_owned()
+        let mut value = String::new();
+        File::open(&path)?.take(259).read_to_string(&mut value)?;
+        ensure!(value.len() <= 258, "管理令牌文件过大");
+        value.trim().to_owned()
     };
     ensure!(
         (32..=256).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic()),
@@ -262,6 +270,7 @@ pub fn serve(
         workers: Arc::new(tokio::sync::Semaphore::new(8)),
         jobs: Mutex::new(jobs::Queue::default()),
         daemon: daemon.is_some(),
+        log_options: cli.into(),
     });
     let app = Router::new().fallback(dispatch).with_state(state.clone());
     let runtime = tokio::runtime::Builder::new_current_thread()
