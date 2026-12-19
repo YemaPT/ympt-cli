@@ -1,0 +1,98 @@
+const { chromium } = require("playwright")
+const assert = require("node:assert/strict")
+const { TEST_URL, TEST_TOKEN, MOCK_KEY, MOCK_URL, MOCK_PASSWORD } = process.env
+
+async function test() {
+  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || "chrome" })
+  try {
+    const p = await browser.newPage({ viewport: { width: 1200, height: 860 } })
+    const errors = []
+    let stream = false
+    p.on("pageerror", (e) => errors.push(e.message))
+    p.on("response", (r) => {
+      if (r.status() >= 400) errors.push(r.status() + " " + new URL(r.url()).pathname)
+      if (r.url().endsWith("/events") && r.ok()) stream = true
+    })
+    p.setDefaultTimeout(6500)
+    const text = (t) => p.getByText(t, { exact: true }).first()
+    const see = (t) => text(t).waitFor()
+    const click = async (t) => {
+      await text(t).click()
+      await p.waitForTimeout(120)
+    }
+    const start = Date.now()
+    await p.goto(TEST_URL)
+    await p.getByPlaceholder("管理令牌").waitFor()
+    console.log("Login ready (ms)", Date.now() - start)
+    await p.getByPlaceholder("管理令牌").fill(TEST_TOKEN)
+    await click("登录")
+    if (process.env.TEST_LIST) {
+      await click("辅种任务")
+      const then = Date.now()
+      await click("开始预演")
+      await see("共 2001 项 · 第 1 页")
+      console.log("Preview 2001 rows (ms)", Date.now() - then)
+      await click("下一页")
+      await see("共 2001 项 · 第 2 页")
+      await p.getByPlaceholder("搜索名称、哈希或下载器").fill("测试任务-2000")
+      await see("测试任务-2000")
+      await see("共 1 项 · 第 1 页")
+      await click("运行概览")
+      await click("检查连接")
+      await see("qbittorrent · 在线 · 2001 项")
+      if (process.env.SNAPSHOT) await p.screenshot({ path: process.env.SNAPSHOT })
+      assert.deepEqual(errors, [])
+      return
+    }
+    await p.locator("input[type=password]").first().fill(MOCK_KEY)
+    await click("验证并绑定账号")
+    await see("已验证用户 42")
+    await click("下一步")
+    await p.getByPlaceholder("http://127.0.0.1:8080").fill(MOCK_URL)
+    await p.locator("input[type=password]").first().fill(MOCK_PASSWORD)
+    await click("测试连接")
+    await see("检查通过 · 1 项任务，已抽检 1 项")
+    await click("下一步")
+    await click("下一步")
+    await click("保存并预演")
+    await see("确认保存配置")
+    for (const secret of [MOCK_KEY, MOCK_PASSWORD, TEST_TOKEN])
+      assert(!(await p.locator("body").innerText()).includes(secret))
+    await click("保存配置")
+    await see("sample.dat")
+    await click("选择")
+    await click("确认所选 1 项")
+    await click("确认执行")
+    await see("已添加")
+    await click("下载器")
+    await click("qBittorrent")
+    await click("Transmission")
+    await see("种子路径映射")
+    await click("放弃")
+    await click("重新加载")
+    await see("已重新加载")
+    await click("自动巡检")
+    await see("定时任务")
+    await click("消息通知")
+    await see("出站通知")
+    await click("缓存管理")
+    await see("缓存策略")
+    await click("运行日志")
+    const download = p.waitForEvent("download")
+    await click("导出 JSON")
+    assert.equal((await download).suggestedFilename(), "ympt-logs.json")
+    await click("深色")
+    await p.setViewportSize({ width: 375, height: 720 })
+    await click("☰")
+    await click("执行记录")
+    await see("最近 2 次运行")
+    assert(stream)
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+}
+test().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

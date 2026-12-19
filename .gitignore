@@ -31,3 +31,6 @@ dist/
 
 /docs/node_modules/
 /docs/.vitepress/cache/
+
+/web.token
+*.web.bak

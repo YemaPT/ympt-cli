@@ -209,6 +209,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if q["id"] == ["111"]:
                     return self.reply({"success": False, "errorMessage": "种子不存在"})
                 return self.reply({"success": True, "data": "secret+token/="})
+        if op == "notice":
+            return self.reply({"ok": True, "code": 0})
         if op == "test-path-marker":
             return self.reply(b"failed", 500)
         if op == "download1":
