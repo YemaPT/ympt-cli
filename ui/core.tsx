@@ -1,0 +1,101 @@
+import {signal,untracked,View,Text,windowSize} from "nsh"
+import {Input,Select,Switch} from "nsh/base"
+
+export type Data = Record<string,any>
+export const page=signal("登录"), tick=signal(0), busy=signal(false), dirty=signal(false)
+export const notice=signal(""), alert=signal(false), modal=signal<any>(null)
+export const model:Data={raw:{},defaults:{},state:{},history:[],cache:{},logs:[],job:null,diagnostics:{},token:"",index:0}
+export const small=()=>windowSize().width<760
+export const refresh=()=>tick.update(n=>n+1)
+export const muted="text-sm text-slate-500 dark:text-slate-400"
+export const ink="text-slate-900 dark:text-slate-100"
+export const panel="rounded-2xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-700 p-5 gap-4"
+export const row="flex-row items-center flex-wrap gap-2"
+export const input="h-11 px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-base "+ink+" focus:border-teal-600"
+export const date=(ms:number)=>ms?new Date(ms).toLocaleString():"—"
+export const size=(n:number)=>n>1048576?(n/1048576).toFixed(1)+" MiB":(n/1024).toFixed(1)+" KiB"
+export const copy=(x:any)=>JSON.parse(JSON.stringify(x))
+export function say(text:string,bad=false){alert.set(bad); notice.set(text)}
+export async function act(fn:()=>any){
+  if(busy())return
+  busy.set(true); say("")
+  try{await fn()}catch(e){say(e instanceof Error?e.message:String(e),true)}
+  finally{busy.set(false)}
+}
+export async function api(path:string,body?:any,method?:string){
+  const r=await fetch("/api/v1/"+path,{method:method||(body?"POST":"GET"),headers:{Authorization:"Bearer "+model.token,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined})
+  const result:any=await r.json()
+  if(!r.ok)throw Error(result.error||"请求失败 "+r.status)
+  return result
+}
+export function ask(title:string,detail:string,fn:()=>any,label="确认"){
+  modal.set({title,detail,fn,label})
+}
+export function button(title:string,fn:()=>any,style="plain"){
+  const bg=style==="primary"?"bg-teal-700 hover:bg-teal-800":style==="danger"?"bg-rose-700 hover:bg-rose-800":"bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
+  return <View role="button" accessibilityLabel={title} class={"rounded-lg justify-center px-4 py-2.5 active:opacity-70 "+bg} onPress={()=>{if(!busy())fn()}}>
+    <Text class={"text-sm font-semibold "+(style==="plain"?ink:"text-white")}>{title}</Text>
+  </View>
+}
+export function heading(title:string,hint=""){
+  return <View class="gap-1"><Text class={"font-semibold text-lg "+ink}>{title}</Text>{hint?<Text class={muted}>{hint}</Text>:null}</View>
+}
+export function choice(value:string,options:string[],onChange:(v:string)=>void,labels:Data={}){
+  return <Select class="min-w-[145px]" items={options.map(v=>({value:v,title:labels[v]||v}))} value={value}
+    onChange={e=>{if(e.value!==null)onChange(e.value)}}
+    popupClass="border border-slate-200 rounded-xl bg-white dark:bg-slate-800 dark:border-slate-600 shadow-lg"
+    listClass="p-1 max-h-[300px]" itemClass={"p-3 rounded-lg focus:bg-teal-100 selected:bg-teal-600 selected:text-white "+ink}
+    trigger={<View class={input+" flex-row items-center justify-between gap-2"}><Text class={ink}>{labels[value]||value||"请选择"}</Text><Text class={muted}>⌄</Text></View>}/>
+}
+export function toggle(value:boolean,fn:(v:boolean)=>void,label:string){
+  return <Switch accessibilityLabel={label} checked={value} onChange={e=>fn(e.checked)}
+    trackClass="w-11 h-6 p-0.5 rounded-full bg-slate-300 checked:bg-teal-600"
+    thumbClass="w-5 h-5 bg-white rounded-full checked:translate-x-5"/>
+}
+export function get(path:string,from:any=model.raw):any{return path.split(".").reduce((o,k)=>o?.[k],from)}
+export function put(path:string,value:any,draw=true){
+  const keys=path.split("."),last=keys.pop()!
+  let obj=model.raw
+  for(const key of keys)obj=obj[key]??={}
+  if(value===undefined)delete obj[last]
+  else obj[last]=value
+  dirty.set(true);model.diagnostics={};if(draw)refresh()
+}
+export function render(fn:()=>any){tick();return untracked(fn)}
+export function clients(){return model.raw.clients||[]}
+export function payload(){return {revision:model.cfg.revision,raw:model.raw}}
+export function configure(c:Data){
+  model.cfg=c;model.raw=copy(c.raw);model.defaults=c.defaults
+  dirty.set(false);refresh()
+}
+export function changes(base:any,current:any,path=""):string[]{
+  if(JSON.stringify(base)===JSON.stringify(current))return []
+  if(/password|auth_key|headers|proxy|webhook|mirror|chat_id|token|private_key/.test(path))return [path+" · 凭据已修改"]
+  if((base&&typeof base==="object")||(current&&typeof current==="object")){
+    return [...new Set([...Object.keys(base||{}),...Object.keys(current||{})])].flatMap(k=>changes(base?.[k],current?.[k],path?path+"."+k:k))
+  }
+  return [path+"   "+String(base??"默认")+" → "+String(current??"默认")]
+}
+export function save(next?:()=>void){
+  act(async()=>{
+    const check=await api("config/validate",payload())
+    const diff=changes(model.cfg.raw,model.raw)
+    ask("确认保存配置",[
+      check.scheduled?"自动巡检已开启。运行中的守护进程重载后可能立即执行。":"自动巡检已关闭。",
+      check.takeover?"已允许异号接管，请确认有权管理这些任务。":"",
+      ...diff.slice(0,20),diff.length>20?"另有 "+(diff.length-20)+" 项修改":""
+    ].filter(Boolean).join("\n"),async()=>{
+      configure(await api("config",{...payload(),confirm:true},"PATCH"))
+      say("配置已保存");if(next)setTimeout(next,0)
+    },"保存配置")
+  })
+}
+export function diagnostics(id=""){
+  act(async()=>{
+    const r=await api("config/check",{...payload(),client:id})
+    const rows=r.clients as Data[]
+    for(const c of rows)model.diagnostics[c.client]=c
+    say("用户 "+r.user_id+" 验证通过 · "+rows.map(c=>c.client+" 共 "+c.tasks+" 项，抽检 "+c.sampled+" 项").join(" / "))
+    refresh()
+  })
+}

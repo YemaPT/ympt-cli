@@ -12,6 +12,8 @@ mod init;
 mod links;
 mod source;
 mod upgrade;
+#[cfg(feature = "web")]
+mod web;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::*;
@@ -31,6 +33,8 @@ use std::{
 
 static PROGRESS: AtomicBool = AtomicBool::new(false);
 fn progress(stage: &str, done: usize, total: usize) {
+    #[cfg(feature = "web")]
+    web::progress(stage, done, total);
     if PROGRESS.load(Ordering::Relaxed)
         && (done == total || done == 0 || done.is_multiple_of((total / 100).max(1)))
     {
@@ -437,7 +441,30 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
         .unwrap_or_else(|| home.join("config.yaml"));
     configure(cli, &home, &path, None)?;
     fs::create_dir_all(&home)?;
-    if let Command::Daemon { once_now, health } = cli.command {
+    #[cfg(feature = "web")]
+    match cli.command {
+        Command::Web { listen, open } => return web::serve(cli, &home, &path, listen, open, None),
+        Command::Daemon {
+            web: true,
+            listen,
+            once_now,
+            ..
+        } => {
+            return web::serve(
+                cli,
+                &home,
+                &path,
+                listen.unwrap_or("127.0.0.1:8732".parse()?),
+                false,
+                Some(once_now),
+            );
+        }
+        _ => (),
+    }
+    if let Command::Daemon {
+        once_now, health, ..
+    } = cli.command
+    {
         return daemon::serve(cli, &home, &path, once_now, health);
     }
     if let Command::Config {

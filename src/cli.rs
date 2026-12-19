@@ -27,8 +27,22 @@ pub enum Command {
     Man,
     /// 扫描、跨站辅种与账号切换
     Seed(SeedArgs),
+    /// 启动浏览器管理界面，不运行自动巡检
+    #[cfg(feature = "web")]
+    Web {
+        #[arg(long, default_value = "127.0.0.1:8732")]
+        listen: std::net::SocketAddr,
+        #[arg(long)]
+        open: bool,
+    },
     /// 按配置定期执行，支持热加载
     Daemon {
+        #[cfg(feature = "web")]
+        #[arg(long, conflicts_with = "health")]
+        web: bool,
+        #[cfg(feature = "web")]
+        #[arg(long, requires = "web")]
+        listen: Option<std::net::SocketAddr>,
         #[arg(long)]
         once_now: bool,
         #[arg(long, hide = true)]

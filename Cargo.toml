@@ -6,14 +6,22 @@ edition = "2024"
 rust-version = "1.89"
 readme = "README.md"
 homepage = "https://yemapt.github.io/ympt-cli/"
-include = ["src/**", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
+include = ["src/**", "ui/web.tar.gz", "ui/NSH-LICENSE", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
 keywords = ["bittorrent", "cli", "cross-seed"]
 categories = ["command-line-utilities"]
 description = "YemaPT 辅种与定时巡检"
 repository = "https://github.com/YemaPT/ympt-cli"
 
+[features]
+default = ["web"]
+web = ["dep:axum", "dep:getrandom", "tokio/sync"]
+
 [dependencies]
+axum = {version="0.8", optional=true, default-features=false, features=["http1","tokio","json"]}
+getrandom = {version="0.4", optional=true}
 anyhow = "1"
+flate2 = "1"
+tar = {version="0.4", default-features=false}
 base64 = "0.23"
 clap = { version="4", features=["derive","env"] }
 clap_complete = "4"
@@ -49,8 +57,6 @@ zip = {version="9.9", default-features=false, features=["deflate-flate2-zlib-rs"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
-flate2 = "1"
-tar = {version="0.4", default-features=false}
 
 [profile.release]
 lto = "thin"

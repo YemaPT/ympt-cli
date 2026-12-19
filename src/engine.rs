@@ -801,6 +801,19 @@ fn execute(
     Ok(())
 }
 pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str) -> Result<Value> {
+    run_checked(s, c, db, args, trigger, None)
+}
+
+/// UI approvals are bound to the server's preview, including repair source,
+/// target id and ownership. Reject a changed plan before performing any write.
+pub(crate) fn run_checked(
+    s: &mut Sessions,
+    c: &Config,
+    db: &Db,
+    args: &SeedArgs,
+    trigger: &str,
+    approved: Option<&[Value]>,
+) -> Result<Value> {
     let start = db::now();
     let uid = s.api.user()?;
     let mut r = Report {
@@ -834,6 +847,29 @@ pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str
         }
         plan(groups, s, db, uid, args, &mut r)?
     };
+    if let Some(rows) = approved {
+        ensure!(
+            r.failed == 0
+                && jobs.len() == rows.len()
+                && jobs.iter().all(|job| {
+                    let actual = &r.rows[job.row];
+                    rows.iter().any(|row| {
+                        [
+                            "client",
+                            "info_hash",
+                            "torrent_id",
+                            "pieces_hash",
+                            "uid",
+                            "status",
+                            "source_hash",
+                        ]
+                        .iter()
+                        .all(|key| row[*key] == actual[*key])
+                    })
+                }),
+            "任务状态已改变，请重新预演"
+        );
+    }
     if !args.preview() {
         if !args.yes {
             confirm(&mut jobs)?

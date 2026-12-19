@@ -15,22 +15,32 @@ fn wait() {
     thread::sleep(Duration::from_millis(500))
 }
 fn notify(c: &Config, summary: &Value) -> Result<()> {
+    send(c, summary, false)
+}
+pub(crate) fn send(c: &Config, summary: &Value, test: bool) -> Result<()> {
     let d = &c.daemon;
     let Some(url) = &d.webhook else { return Ok(()) };
     let changed = summary["added"] != 0 || summary["taken_over"] != 0;
     let failed = summary["failed"] != 0;
-    if !match d.notify_on {
-        NotifyOn::Always => true,
-        NotifyOn::Changes => changed || failed,
-        NotifyOn::Failure => failed,
-        NotifyOn::Success => changed && !failed,
-    } {
+    if !test
+        && !match d.notify_on {
+            NotifyOn::Always => true,
+            NotifyOn::Changes => changed || failed,
+            NotifyOn::Failure => failed,
+            NotifyOn::Success => changed && !failed,
+        }
+    {
         return Ok(());
     }
     let text = format!(
         "ympt 扫描 {}，新增 {}，接管 {}，失败 {}",
         summary["scanned"], summary["added"], summary["taken_over"], summary["failed"]
     );
+    let text = if test {
+        "YMPT 通知测试".to_owned()
+    } else {
+        text
+    };
     let payload = match d.notify_format {
         NotifyFormat::Json => summary.clone(),
         NotifyFormat::Telegram => json!({"chat_id":d.chat_id,"text":text}),
@@ -203,6 +213,8 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
             {
                 queued = h.drain()
             }
+            #[cfg(feature = "web")]
+            crate::web::schedule(task.enabled.then_some(due), &last, marker.exists());
             let full = task.enabled && Instant::now() >= due;
             if full || !queued.is_empty() {
                 let run = (|| -> Result<bool> {

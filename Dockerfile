@@ -4,6 +4,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY examples examples
 COPY src src
+COPY ui/web.tar.gz ui/web.tar.gz
 RUN target=$(rustc -vV | sed -n "s/^host: //p") && \
     RUSTFLAGS="-C target-feature=+crt-static" cargo build --locked --release --target "$target" && \
     cp "target/$target/release/ympt" /ympt
