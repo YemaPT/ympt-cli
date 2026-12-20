@@ -220,7 +220,8 @@ function field(path: string) {
   function edit(value: string) {
     const saved = get(path, m.cfg.raw)
     const shouldRefreshVerify =
-      (path === "yemapt.auth_key" || path === "yemapt.host") && Boolean(m.verifiedAccountSig)
+      ((path === "yemapt.auth_key" || path === "yemapt.host") && Boolean(m.verifiedAccountSig)) ||
+      (path.startsWith("clients.") && Boolean(m.verifiedClientsSig))
     if (masked && !value && saved?.$keep) {
       put(path, saved, shouldRefreshVerify)
       return
@@ -405,8 +406,32 @@ function verifyAccount() {
     const r = await api("account", payload())
     put("yemapt.expected_user_id", r.user_id)
     m.verifiedAccountSig = authKeySignature()
+    m.verifiedAccountName = r.username || ""
     refresh()
-    say(tf("已验证用户 {0}", r.user_id))
+    say(
+      r.username
+        ? tf("通过验证 {0}(uid:{1})", r.username, r.user_id)
+        : tf("通过验证 uid:{0}", r.user_id),
+    )
+  })
+}
+function clientsSignature(): string {
+  return JSON.stringify(clients())
+}
+function isClientsVerified(): boolean {
+  return (
+    clients().length > 0 &&
+    Boolean(m.verifiedClientsSig) &&
+    m.verifiedClientsSig === clientsSignature()
+  )
+}
+function verifyClients() {
+  if (!clients().length) {
+    say("请先添加一个下载器", true)
+    return
+  }
+  diagnostics("", () => {
+    m.verifiedClientsSig = clientsSignature()
   })
 }
 export function account(wizard = false) {
@@ -427,7 +452,11 @@ export function account(wizard = false) {
       )}
       {wizard ? (
         verified && uid ? (
-          <Text class="text-sm text-teal-700 dark:text-teal-400">{tf("已验证用户 {0}", uid)}</Text>
+          <Text class="text-sm text-teal-700 dark:text-teal-400">
+            {m.verifiedAccountName
+              ? tf("通过验证 {0}(uid:{1})", m.verifiedAccountName, uid)
+              : tf("通过验证 uid:{0}", uid)}
+          </Text>
         ) : null
       ) : (
         field("yemapt.expected_user_id")
@@ -498,17 +527,41 @@ export function downloader(wizard = false) {
   const selected = m.diagnostics[c?.id]
   return (
     <View class="gap-4">
-      <View class={row}>
-        {clients().map((v: Data, i: number) =>
-          button(
-            v.name || v.id || "未命名",
-            () => {
-              m.index = i
-              refresh()
-            },
-            i === index ? "primary" : "plain",
-          ),
-        )}
+      <View class="flex-row items-center flex-wrap gap-3 pt-1">
+        {clients().map((v: Data, i: number) => {
+          const label = v.name || v.id || "未命名"
+          return (
+            <View class="relative">
+              {button(
+                label,
+                () => {
+                  m.index = i
+                  refresh()
+                },
+                i === index ? "primary" : "plain",
+              )}
+              <View
+                role="button"
+                accessibilityLabel={tf("移除下载器 {0}", label)}
+                onPress={() =>
+                  ask(
+                    "移除下载器",
+                    label + " 将从配置移除。已有种子不受影响。",
+                    () => {
+                      const next = clients().filter((_: any, j: number) => j !== i)
+                      m.index = Math.max(0, Math.min(m.index, next.length - 1))
+                      put("clients", next)
+                    },
+                    "移除",
+                  )
+                }
+                class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-700 items-center justify-center cursor-pointer shadow"
+              >
+                <Text class="text-white text-xs font-bold leading-none">×</Text>
+              </View>
+            </View>
+          )
+        })}
         {button("＋ 添加下载器", add)}
       </View>
       {c ? (
@@ -542,23 +595,9 @@ export function downloader(wizard = false) {
             </View>
           ) : null}
           {fold("数据目录", () => mapping(base + ".data_path_mappings", "文件路径映射"))}
-          <View class={row}>
-            {button("测试连接", () => diagnostics(c.id), "primary")}
-            {button("移除下载器", () =>
-              ask(
-                "移除下载器",
-                c.id + " 将从配置移除。已有种子不受影响。",
-                () => {
-                  m.index = 0
-                  put(
-                    "clients",
-                    clients().filter((_: any, j: number) => j !== index),
-                  )
-                },
-                "移除",
-              ),
-            )}
-          </View>
+          {wizard ? null : (
+            <View class={row}>{button("测试连接", () => diagnostics(c.id), "primary")}</View>
+          )}
         </View>
       ) : (
         <Text class={muted}>添加一个下载器开始配置。</Text>
@@ -597,7 +636,10 @@ export function settings(name: string) {
                 refresh()
               })
             : null}
-          {step === 0 ? button("验证", verifyAccount) : null}
+          {step === 0 ? button("验证", verifyAccount, "plain", isAccountVerified()) : null}
+          {step === 1
+            ? button("测试连接", verifyClients, "plain", isClientsVerified() || !clients().length)
+            : null}
           {step < 3
             ? button(
                 "下一步",
@@ -607,7 +649,7 @@ export function settings(name: string) {
                   refresh()
                 },
                 "primary",
-                step === 0 && !isAccountVerified(),
+                (step === 0 && !isAccountVerified()) || (step === 1 && !isClientsVerified()),
               )
             : button("保存并预演", () => save(() => m.preview()), "primary")}
         </View>

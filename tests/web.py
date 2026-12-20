@@ -99,7 +99,9 @@ class Web(unittest.TestCase):
         self.request("config", status=403, Host="invalid.local")
         cfg = self.request("config")
         self.assertTrue(cfg["raw"]["clients"][0]["password"]["$keep"])
-        self.assertEqual(self.request("account", cfg)["user_id"], 42)
+        acct = self.request("account", cfg)
+        self.assertEqual(acct["user_id"], 42)
+        self.assertEqual(acct["username"], "yema-demo")
         self.assertEqual(self.request("config/check", cfg)["clients"][0]["tasks"], 1)
         cfg["raw"]["seed"]["policy"]["category"] = "web"
         cfg["confirm"] = True

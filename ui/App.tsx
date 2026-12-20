@@ -15,18 +15,17 @@ import {
   model as m,
   api,
   act,
-  alert,
   ask,
   dirty,
   busy,
   button,
   configure,
+  dismissToast,
   heading,
   input,
   ink,
   modal,
   muted,
-  notice,
   page,
   panel,
   refresh,
@@ -38,6 +37,7 @@ import {
   small,
   t,
   tf,
+  toasts,
 } from "./core"
 import { content, poll, run, update, resetFilters } from "./tasks"
 
@@ -96,6 +96,7 @@ m.logout = () => {
   m.job = null
   m.step = 0
   m.verifiedAccountSig = ""
+  m.verifiedClientsSig = ""
   m.diagnostics = {}
   m.logs = []
   dirty.set(false)
@@ -146,19 +147,61 @@ function login() {
           onSubmit={submit}
         />
         {button("登录", submit, "primary")}
-        {feedback()}
+        {busy() ? <Text class={muted}>{t("正在处理…")}</Text> : null}
       </View>
     </View>
   )
 }
-function feedback() {
+function toastStack() {
+  const list = toasts()
+  if (!list.length) return null
   return (
-    <View>
-      {busy() ? (
-        <Text class={muted}>{t("正在处理…")}</Text>
-      ) : notice() ? (
-        <Text class={alert() ? "text-rose-600" : "text-teal-600"}>{notice()}</Text>
-      ) : null}
+    <View
+      style={{
+        position: "absolute",
+        pointerEvents: "box-none",
+        top: small() ? 12 : 20,
+        right: small() ? 12 : 20,
+        left: small() ? 12 : undefined,
+        zIndex: 200,
+      }}
+      class="gap-2 items-end"
+    >
+      {list.map((item) => {
+        const isErr = item.kind === "error"
+        const isInfo = item.kind === "info"
+        const border = isErr
+          ? "border-rose-300 dark:border-rose-800"
+          : isInfo
+            ? "border-sky-300 dark:border-sky-800"
+            : "border-teal-300 dark:border-teal-800"
+        const badgeBg = isErr ? "bg-rose-600" : isInfo ? "bg-sky-600" : "bg-teal-600"
+        const glyph = isErr ? "!" : isInfo ? "i" : "✓"
+        return (
+          <View
+            role="alert"
+            class={
+              "flex-row items-center gap-3 px-4 py-3 rounded-xl border shadow-lg bg-white dark:bg-slate-900 max-w-[420px] " +
+              border
+            }
+          >
+            <View class={"w-5 h-5 rounded-full items-center justify-center " + badgeBg}>
+              <Text class="text-white text-xs font-bold leading-none">{glyph}</Text>
+            </View>
+            <Text class={"text-sm flex-1 " + (isErr ? "text-rose-700 dark:text-rose-300" : ink)}>
+              {item.text}
+            </Text>
+            <View
+              role="button"
+              accessibilityLabel={t("取消")}
+              onPress={() => dismissToast(item.id)}
+              class="px-1 cursor-pointer"
+            >
+              <Text class={muted}>×</Text>
+            </View>
+          </View>
+        )
+      })}
     </View>
   )
 }
@@ -223,6 +266,7 @@ function workspace() {
         <View class={row}>
           {small() ? button("☰", () => menu.set(true)) : null}
           <Text class={"font-bold flex-1 text-lg " + ink}>{t(page())}</Text>
+          {busy() ? <Text class={muted}>{t("正在处理…")}</Text> : null}
           {button(colorScheme() === "dark" ? "浅色" : "深色", () =>
             setColorScheme(colorScheme() === "dark" ? "light" : "dark"),
           )}
@@ -246,7 +290,6 @@ function workspace() {
             })}
           </View>
         ) : null}
-        {feedback()}
         {dirty() ? (
           <View class={row}>
             <Text class={"flex-1 " + muted}>{t("有未保存的修改")}</Text>
@@ -288,24 +331,28 @@ function workspace() {
 }
 function confirmDialog(d: any) {
   return (
-    <Dialog animation="none" accessibilityLabel={d.title}>
-      <View class="flex-1 justify-center items-center bg-black/50 p-5">
-        <View class={panel + " max-w-[540px] w-full"}>
-          {heading(d.title)}
-          <Scroll style={{ maxHeight: Math.min(windowSize().height * 0.45, 420) }}>
-            <Text class={ink}>{d.detail}</Text>
-          </Scroll>
-          <View class={row}>
-            {button("取消", () => modal.set(null))}
-            {button(
-              d.label,
-              () => {
-                modal.set(null)
-                act(d.fn)
-              },
-              d.label === "确认执行" ? "danger" : "primary",
-            )}
-          </View>
+    <Dialog
+      animation="none"
+      accessibilityLabel={d.title}
+      backdropClass="bg-black/50"
+      class="items-center justify-center p-5"
+      style={{ width: windowSize().width, height: windowSize().height }}
+    >
+      <View class={panel + " max-w-[540px] w-full shadow-2xl"}>
+        {heading(d.title)}
+        <Scroll style={{ maxHeight: Math.min(windowSize().height * 0.45, 420) }}>
+          <Text class={ink}>{d.detail}</Text>
+        </Scroll>
+        <View class={row}>
+          {button("取消", () => modal.set(null))}
+          {button(
+            d.label,
+            () => {
+              modal.set(null)
+              act(d.fn)
+            },
+            d.label === t("确认执行") ? "danger" : "primary",
+          )}
         </View>
       </View>
     </Dialog>
@@ -367,7 +414,7 @@ async function watch() {
 function App() {
   setInterval(watch, 2500)
   return (
-    <View class="flex-1">
+    <View class="flex-1 relative">
       {booting() ? (
         <View class="flex-1 bg-slate-100 dark:bg-slate-950" />
       ) : page() === "登录" ? (
@@ -378,6 +425,7 @@ function App() {
           {!small() || !menu() ? workspace() : null}
         </View>
       )}
+      {toastStack()}
       {modal() ? confirmDialog(modal()) : null}
     </View>
   )

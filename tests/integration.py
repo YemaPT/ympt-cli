@@ -195,7 +195,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if getattr(s, "transient", False):
                     s.transient = False
                     return self.reply(b"try again", 503)
-                return self.reply({"success": True, "data": {"id": 42}})
+                return self.reply({"success": True, "data": {"id": 42, "name": "yema-demo"}})
             if op == "fetchTorrentIdWithPiecesHash.json":
                 hashes = json.loads(body)["piecesHashList"]
                 s.queries.append(hashes)

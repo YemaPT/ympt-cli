@@ -282,13 +282,22 @@ impl<'a> Api<'a> {
         }
         Ok(v["data"].clone())
     }
-    pub fn user(&self) -> Result<u64> {
+    pub fn profile(&self) -> Result<(u64, Option<String>)> {
         let data = self.post("user/fetchBasicInfo.json", None)?;
         let uid = number(&data["id"]).context("fetchBasicInfo 缺少用户 ID")?;
         if self.site.expected_user_id.is_some_and(|id| id != uid) {
             return Err(anyhow::anyhow!("已取消全部操作").context(WrongAccount(uid)));
         }
-        Ok(uid)
+        let name = data["name"]
+            .as_str()
+            .or_else(|| data["username"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        Ok((uid, name))
+    }
+    pub fn user(&self) -> Result<u64> {
+        Ok(self.profile()?.0)
     }
     pub fn query(&self, hashes: &[String]) -> Result<HashMap<String, u64>> {
         let mut out = HashMap::new();

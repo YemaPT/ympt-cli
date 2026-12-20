@@ -289,9 +289,10 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
         }
         "POST account" => {
             ensure!(!cfg.yemapt.auth_key.is_empty(), "请填写 API Auth Key");
-            return Ok(
-                json!({"user_id":http::Api::new(&cfg.yemapt)?.user().context("账号验证失败，请核对密钥与站点")?}),
-            );
+            let (user_id, username) = http::Api::new(&cfg.yemapt)?
+                .profile()
+                .context("账号验证失败，请核对密钥与站点")?;
+            return Ok(json!({"user_id": user_id, "username": username}));
         }
         "POST config/check" => {
             let ids: Vec<String> = body["client"]

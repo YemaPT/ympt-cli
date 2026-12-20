@@ -8,9 +8,20 @@ export const page = signal("登录"),
   tick = signal(0),
   busy = signal(false),
   dirty = signal(false)
+export type ToastKind = "info" | "success" | "error"
+export interface ToastItem {
+  id: number
+  text: string
+  kind: ToastKind
+}
 export const notice = signal(""),
   alert = signal(false),
+  toasts = signal<ToastItem[]>([]),
   modal = signal<any>(null)
+let toastSeq = 0
+export function dismissToast(id: number) {
+  toasts.update((list) => list.filter((item) => item.id !== id))
+}
 export const model: Data = {
   raw: {},
   defaults: {},
@@ -41,9 +52,15 @@ export const date = (ms: number) => (ms ? new Date(ms).toLocaleString() : "—")
 export const size = (n: number) =>
   n > 1048576 ? (n / 1048576).toFixed(1) + " MiB" : (n / 1024).toFixed(1) + " KiB"
 export const copy = (x: any) => JSON.parse(JSON.stringify(x))
-export function say(text: string, bad = false) {
+export function say(text: string, bad = false, kind?: ToastKind) {
   alert.set(bad)
-  notice.set(text ? t(text) : "")
+  const msg = text ? t(text) : ""
+  notice.set(msg)
+  if (!msg) return
+  const level: ToastKind = kind ?? (bad ? "error" : "success")
+  const id = ++toastSeq
+  toasts.update((list) => [...list.slice(-3), { id, text: msg, kind: level }])
+  setTimeout(() => dismissToast(id), level === "error" ? 6500 : 4500)
 }
 export async function act(fn: () => any) {
   if (busy()) return
@@ -259,7 +276,7 @@ export function save(next?: () => void) {
     )
   })
 }
-export function diagnostics(id = "") {
+export function diagnostics(id = "", onSuccess?: () => void) {
   act(async () => {
     const r = await api("config/check", { ...payload(), client: id })
     const rows = r.clients as Data[]
@@ -270,6 +287,7 @@ export function diagnostics(id = "") {
         " 验证通过 · " +
         rows.map((c) => c.client + " 共 " + c.tasks + " 项，抽检 " + c.sampled + " 项").join(" / "),
     )
+    if (onSuccess) onSuccess()
     refresh()
   })
 }
