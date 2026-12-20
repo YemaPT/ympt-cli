@@ -22,6 +22,7 @@ import {
   api,
   say,
   diagnostics,
+  syncHash,
   t,
   tf,
 } from "./core"
@@ -102,6 +103,7 @@ async function submit(kind: string, more: Data = {}) {
   filter.set("全部状态")
   if (kind !== "links")
     page.set(kind === "repair" || more.operation === "repair" ? "辅种修复" : "辅种任务")
+    syncHash()
   refresh()
 }
 export async function poll() {
@@ -406,7 +408,7 @@ function dashboard() {
         ) : null}
         <View class={row}>
           {button("开始预演", () => run("preview"))}
-          {button("巡检设置", () => page.set("自动巡检"), "primary")}
+          {button("巡检设置", () => m.go("自动巡检"), "primary")}
         </View>
       </View>
       {heading("最近一次运行", date(last.started_at))}
@@ -432,13 +434,13 @@ function dashboard() {
             </Text>
             {button("编辑", () => {
               m.index = i
-              page.set("下载器")
+              m.go("下载器")
             })}
           </View>
         ))}
         <View class={row}>
           {button("检查连接", () => diagnostics())}
-          {button(tf("缓存 {0}", size(m.cache.bytes || 0)), () => page.set("缓存管理"))}
+          {button(tf("缓存 {0}", size(m.cache.bytes || 0)), () => m.go("缓存管理"))}
         </View>
       </View>
       {history(m.history.slice(0, 5))}

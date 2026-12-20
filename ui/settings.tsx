@@ -26,6 +26,7 @@ import {
   save,
   say,
   setLocale,
+  syncHash,
   t,
   tf,
   toggle,
@@ -873,6 +874,7 @@ export function settings(name: string) {
               accessibilityLabel={t(label)}
               onPress={() => {
                 m.schedulerTab = id
+                syncHash()
                 refresh()
               }}
               class={
@@ -1098,6 +1100,7 @@ export function settings(name: string) {
             accessibilityLabel={t(label)}
             onPress={() => {
               m.settingsTab = id
+              syncHash()
               refresh()
             }}
             class={

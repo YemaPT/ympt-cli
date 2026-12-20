@@ -363,12 +363,17 @@ class Web(unittest.TestCase):
         self.assertEqual(self.s.calls["add"], 1)
 
         # JSON body works too.
+        before_runs = len(self.request("history")["history"])
         code, _ = call_hook(
             "/api/webhook",
             data=json.dumps({"info_hash": it.H}).encode(),
             headers={"Content-Type": "application/json"},
         )
         self.assertEqual(code, 202)
+        for _ in range(80):
+            if len(self.request("history")["history"]) > before_runs:
+                break
+            time.sleep(0.05)
 
         # Optional token restricts access when configured.
         tok = secrets.token_hex(16)

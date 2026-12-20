@@ -103,16 +103,31 @@ async function test() {
     await see("已重新加载")
     await click("自动巡检")
     await see("定时辅种 (seed)")
+    assert.ok(p.url().endsWith("#/scheduler/seed"), p.url())
     await click("定时修复")
     await see("定时修复 (repair)")
+    assert.ok(p.url().endsWith("#/scheduler/repair"), p.url())
     await click("下载器事件回调")
     await see("通用回调地址")
+    assert.ok(p.url().endsWith("#/scheduler/callback"), p.url())
     await see(TEST_URL + "/api/webhook")
     if ((await p.getByText("null/api/webhook").count()) !== 0) {
       throw Error("webhook URL leaked null origin")
     }
     await click("Transmission")
     await p.getByText("TR_TORRENT_HASH").first().waitFor({ timeout: 6500 })
+    // Reload preserves both menu and sub-tab via URL hash.
+    await p.reload()
+    await see("通用回调地址")
+    assert.ok(p.url().endsWith("#/scheduler/callback"), p.url())
+    // Direct hash navigation switches menu and sub-tab.
+    await p.goto(TEST_URL + "/#/settings/account")
+    await see("验证并绑定账号")
+    assert.ok(p.url().endsWith("#/settings/account"), p.url())
+    // Browser back returns to callback tab.
+    await p.goBack()
+    await see("通用回调地址")
+    assert.ok(p.url().endsWith("#/scheduler/callback"), p.url())
     await click("消息通知")
     await see("出站通知")
     await click("缓存管理")

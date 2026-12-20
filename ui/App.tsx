@@ -9,6 +9,7 @@ import {
   colorScheme,
   setColorScheme,
   windowSize,
+  UrlScheme,
 } from "nsh"
 import { Input, Dialog } from "nsh/base"
 import {
@@ -29,6 +30,7 @@ import {
   muted,
   page,
   panel,
+  parseHash,
   refresh,
   render,
   row,
@@ -36,6 +38,7 @@ import {
   say,
   setLocale,
   small,
+  syncHash,
   t,
   tf,
   toasts,
@@ -81,8 +84,26 @@ async function load(first = false) {
       say("数据库暂时不可用，请检查缓存设置", true)
     }
   if (first) {
-    if (cfg.broken) m.settingsTab = "more"
-    page.set(cfg.broken ? "系统设置" : cfg.new ? "首次设置" : "运行概览")
+    if (cfg.broken) {
+      m.settingsTab = "more"
+      page.set("系统设置")
+      syncHash(true)
+    } else if (cfg.new) {
+      page.set("首次设置")
+      syncHash(true)
+    } else {
+      const parsed = parseHash()
+      const target = parsed && parsed.page !== "首次设置" ? parsed.page : "运行概览"
+      if (target === "自动巡检" && parsed?.tab) m.schedulerTab = parsed.tab
+      if (target === "系统设置" && parsed?.tab) m.settingsTab = parsed.tab
+      page.set(target)
+      syncHash(true)
+      if (target === "运行日志") {
+        try {
+          m.logs = (await api("logs")).lines
+        } catch {}
+      }
+    }
     void listen(++generation)
   }
   refresh()
@@ -223,10 +244,11 @@ function toastStack() {
     </View>
   )
 }
-function go(to: string) {
+function go(to: string, fromHash = false) {
   menu.set(false)
   say("")
   page.set(to)
+  if (!fromHash) syncHash(false)
   act(async () => {
     if (m.cfg.broken) return
     if (to === "运行日志") m.logs = (await api("logs")).lines
@@ -234,6 +256,24 @@ function go(to: string) {
     refresh()
   })
 }
+m.go = (to: string) => go(to)
+function applyHashRoute(url?: string) {
+  if (!m.authenticated || page() === "登录" || !m.cfg) return
+  const parsed = parseHash(url)
+  if (!parsed) return
+  if (m.cfg.broken && parsed.page !== "系统设置") {
+    syncHash(true)
+    return
+  }
+  if (parsed.page === "自动巡检" && parsed.tab) m.schedulerTab = parsed.tab
+  if (parsed.page === "系统设置" && parsed.tab) m.settingsTab = parsed.tab
+  if (page() === parsed.page) {
+    refresh()
+    return
+  }
+  go(parsed.page, true)
+}
+UrlScheme.on("change", (ev) => applyHashRoute(ev.url))
 function navigation() {
   return (
     <Scroll class={small() ? "flex-1 bg-slate-900" : "w-[208px] bg-slate-900"}>

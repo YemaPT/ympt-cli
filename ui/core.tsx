@@ -1,4 +1,4 @@
-import { signal, untracked, View, Text, windowSize } from "nsh"
+import { signal, untracked, View, Text, windowSize, UrlScheme } from "nsh"
 import { Input, Select, Switch } from "nsh/base"
 import { t, tf, locale, setLocale } from "./i18n"
 export { t, tf, locale, setLocale }
@@ -43,6 +43,69 @@ export const model: Data = {
 }
 export const small = () => windowSize().width < 760
 export const refresh = () => tick.update((n) => n + 1)
+
+const ROUTE_PAGES: [string, string][] = [
+  ["运行概览", "overview"],
+  ["辅种任务", "tasks"],
+  ["辅种修复", "repair"],
+  ["执行记录", "history"],
+  ["下载器", "downloaders"],
+  ["辅种策略", "policy"],
+  ["自动巡检", "scheduler"],
+  ["消息通知", "notify"],
+  ["缓存管理", "cache"],
+  ["运行日志", "logs"],
+  ["系统设置", "settings"],
+  ["首次设置", "setup"],
+]
+const PAGE_TO_SLUG = new Map(ROUTE_PAGES)
+const SLUG_TO_PAGE = new Map(ROUTE_PAGES.map(([name, slug]) => [slug, name]))
+const SCHEDULER_TABS = new Set(["seed", "repair", "callback"])
+const SETTINGS_TABS = new Set(["web", "account", "more"])
+
+export function buildHash(name = page()): string {
+  const slug = PAGE_TO_SLUG.get(name)
+  if (!slug) return ""
+  if (name === "自动巡检") {
+    const tab = SCHEDULER_TABS.has(model.schedulerTab) ? model.schedulerTab : "seed"
+    return `#/${slug}/${tab}`
+  }
+  if (name === "系统设置") {
+    const tab = SETTINGS_TABS.has(model.settingsTab) ? model.settingsTab : "web"
+    return `#/${slug}/${tab}`
+  }
+  return `#/${slug}`
+}
+export function parseHash(raw?: string): { page: string; tab?: string } | null {
+  const source = raw ?? UrlScheme.url() ?? ""
+  const idx = source.indexOf("#")
+  const hash = idx >= 0 ? source.slice(idx) : source.startsWith("#") ? source : ""
+  const h = hash.replace(/^#\/?/, "").trim()
+  if (!h) return null
+  const [slug, tab] = h.split("/")
+  const target = SLUG_TO_PAGE.get(slug.toLowerCase())
+  if (!target) return null
+  if (target === "自动巡检") {
+    return { page: target, tab: tab && SCHEDULER_TABS.has(tab) ? tab : "seed" }
+  }
+  if (target === "系统设置") {
+    return { page: target, tab: tab && SETTINGS_TABS.has(tab) ? tab : "web" }
+  }
+  return { page: target }
+}
+export function syncHash(replace = false) {
+  const next = buildHash()
+  if (!next) return
+  const current = UrlScheme.url()
+  if (current) {
+    const idx = current.indexOf("#")
+    const curHash = idx >= 0 ? current.slice(idx) : ""
+    if (curHash === next) return
+  }
+  try {
+    UrlScheme.setUrl(next, { history: replace ? "replace" : "push" })
+  } catch {}
+}
 export const muted = "text-sm text-slate-500 dark:text-slate-400"
 export const ink = "text-slate-900 dark:text-slate-100"
 export const panel =
