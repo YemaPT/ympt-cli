@@ -1,5 +1,7 @@
 # Docker 与 Compose
 
+`ympt daemon` 默认同时启动自动巡检和 [Web 管理台](../guide/web.md#docker-与-nas)（监听 `0.0.0.0:28732`）。若只需无头巡检，将 `command` 改为 `["daemon", "--no-web"]` 并移除 `ports`。
+
 ## 使用预构建镜像
 
 在空目录创建 `compose.yaml`。默认使用最新正式版。也可以使用 Release 页列出的确切版本以便回滚。
@@ -9,6 +11,8 @@ services:
   ympt:
     image: ghcr.io/yemapt/ympt-cli:latest
     user: "${YMPT_USER}"
+    ports:
+      - "28732:28732"
     environment:
       TZ: Asia/Shanghai
       YEMAPT_AUTH_KEY: "${YEMAPT_AUTH_KEY}"

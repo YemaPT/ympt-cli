@@ -1,3 +1,5 @@
+network:
+  proxy_mode: system
 yemapt:
   host: https://www.yemapt.org
   tracker_domains: []
@@ -64,11 +66,13 @@ seed:
     max_add_per_run: 0
     add_interval: 200ms
 daemon:
+  callback_enabled: false
   notify_proxy: null
   notify_on: changes
   notify_format: json
   pid_file: ~/.ympt/ympt.pid
   tasks:
     seed: {enabled: true, interval: 1h, jitter: 45s, run_on_start: true}
+    repair: {enabled: false, interval: 6h, jitter: 45s, run_on_start: false}
 upgrade: {repo: YemaPT/ympt-cli, allow_prerelease: false}
 logging: {level: info, format: pretty, file_enabled: true, file_dir: ~/.ympt/logs, max_files: 14}

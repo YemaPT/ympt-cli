@@ -286,6 +286,10 @@ pub struct Task {
     pub source: String,
     pub state: String,
     pub complete: bool,
+    /// Positive evidence of missing data, excluding checks and client errors.
+    pub missing: bool,
+    /// Download progress at scan time, in percent.
+    pub progress_percent: Option<f64>,
     pub size: u64,
     pub seconds: u64,
     pub category: String,

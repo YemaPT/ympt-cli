@@ -16,6 +16,7 @@ ympt config check --offline
 
 | 路径 | 默认或示例 | 如何调整 |
 | --- | --- | --- |
+| `network.proxy_mode` | `system` | 默认跟随系统代理（自动绕过本机及系统例外地址）；设为 `direct` 可全局直连。`yemapt.proxy`、`clients[].proxy`、`daemon.notify_proxy`、`upgrade.proxy` 也可单独填 `direct`、`system` 或代理 URL |
 | `yemapt.auth_key` / `auth_key_file` | 个人 API 密钥或文件 | 选一种方式。密钥文件只允许运行用户读取 |
 | `yemapt.expected_user_id` | 本人数字 ID | 防止切换到意外账号 |
 | `yemapt.tracker_domains` | 空列表 | 只增加可信的精确主机名 |
@@ -30,7 +31,8 @@ ympt config check --offline
 | `seed.policy.layout_mismatch_policy` | auto_rename | 可选 skip 或 recheck_paused |
 | `seed.policy.add_paused` | false | 硬链接任务始终暂停 |
 | `daemon.notify_proxy` | 未配置 | 仅用于出站通知 |
-| `daemon.tasks.seed` | 1h 周期 | [自动巡检](../features/daemon.md) |
+| `daemon.tasks.seed` | 1h 周期 | 定时辅种配置，见[自动巡检](../features/daemon.md) |
+| `daemon.tasks.repair` | 默认关闭，6h 周期 | 定时修复配置，独立于定时辅种，按需开启 |
 | `cache` | SQLite | [缓存管理](../features/cache.md) |
 | `logging` | info，按日保留 14 份 | 使用 format 设置 pretty 或 json |
 | `upgrade.channel` | 正式版 | 预览版填写 dev |

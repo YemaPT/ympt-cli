@@ -158,9 +158,24 @@ impl<'de> Deserialize<'de> for Minutes {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    #[default]
+    System,
+    Direct,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Network {
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub network: Network,
     pub yemapt: Site,
     pub clients: Vec<Client>,
     pub seed: Seed,
@@ -305,6 +320,8 @@ pub struct Client {
     pub password: String,
     pub tls_skip_verify: bool,
     pub timeout: Time,
+    #[serde(default)]
+    pub proxy: Option<String>,
     pub headers: BTreeMap<String, String>,
     pub data_path_mappings: Vec<Mapping>,
     pub torrent_source: Source,
@@ -374,6 +391,9 @@ pub struct Policy {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Daemon {
+    #[serde(default)]
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub callback_enabled: bool,
     pub listen: Option<std::net::SocketAddr>,
     pub token: Option<String>,
     #[serde(default)]
@@ -390,6 +410,16 @@ pub struct Daemon {
 #[serde(deny_unknown_fields)]
 pub struct Tasks {
     pub seed: Schedule,
+    #[serde(default = "default_repair_schedule")]
+    pub repair: Schedule,
+}
+fn default_repair_schedule() -> Schedule {
+    Schedule {
+        enabled: false,
+        interval: Time(6 * 3_600_000),
+        jitter: Time(45_000),
+        run_on_start: false,
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -476,6 +506,7 @@ fn env_value(key: &str, value: String) -> Value {
             | "first_last_piece_prio"
             | "remove_at_ratio"
             | "run_on_start"
+            | "callback_enabled"
             | "allow_prerelease"
             | "file_enabled"
     ) && let Ok(v @ (Value::Bool(_) | Value::Number(_))) = serde_json::from_str(&value)
@@ -555,10 +586,29 @@ fn overrides(v: &mut Value) -> Result<()> {
     }
     Ok(())
 }
+pub fn is_proxy_keyword(proxy: &str) -> bool {
+    let p = proxy.trim();
+    p.eq_ignore_ascii_case("direct")
+        || p.eq_ignore_ascii_case("none")
+        || p.eq_ignore_ascii_case("system")
+}
+pub fn validate_proxy(proxy: &str, label: &str) -> Result<()> {
+    let p = proxy.trim();
+    if is_proxy_keyword(p) {
+        return Ok(());
+    }
+    reqwest::Proxy::all(p).map_err(|_| anyhow::anyhow!("检查 {label}"))?;
+    Ok(())
+}
 pub fn mask(v: &mut Value) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
+                if matches!(k.as_str(), "proxy" | "notify_proxy")
+                    && x.as_str().is_some_and(is_proxy_keyword)
+                {
+                    continue;
+                }
                 if matches!(
                     k.as_str(),
                     "auth_key"
@@ -706,7 +756,7 @@ impl Config {
             })
         })?;
         if let Some(proxy) = &cfg.upgrade.proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 upgrade.proxy"))?;
+            validate_proxy(proxy, "upgrade.proxy")?;
         }
         if let Some(key) = &cfg.upgrade.public_key {
             minisign_verify::PublicKey::from_base64(key).context("检查 upgrade.public_key")?;
@@ -732,15 +782,17 @@ impl Config {
                 && !s.auth_key.contains(['\n', '\r', ';']),
             "yemapt.auth_key 仅填 API Auth Key 原值，去掉 Bearer、空白或 Cookie"
         );
+        if let Some(token) = &cfg.daemon.token {
+            ensure!(
+                (24..=256).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic()),
+                "daemon.token 需要 24..256 字节的随机令牌"
+            );
+        }
         if let Some(addr) = cfg.daemon.listen {
             ensure!(addr.port() != 0, "daemon.listen 必须指定非零端口");
             ensure!(
-                cfg.daemon
-                    .token
-                    .as_ref()
-                    .is_some_and(|t| (24..=256).contains(&t.len())
-                        && t.bytes().all(|b| b.is_ascii_graphic())),
-                "daemon.token 需要 24..256 字节的随机令牌"
+                cfg.daemon.token.is_some(),
+                "daemon.listen 需要同时配置 daemon.token"
             );
         }
         if matches!(cfg.daemon.notify_format, NotifyFormat::Telegram) {
@@ -750,7 +802,7 @@ impl Config {
             );
         }
         if let Some(proxy) = &cfg.daemon.notify_proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 daemon.notify_proxy"))?;
+            validate_proxy(proxy, "daemon.notify_proxy")?;
         }
         if let Some(webhook) = &cfg.daemon.webhook {
             ensure!(
@@ -782,7 +834,7 @@ impl Config {
             "检查 yemapt.timeout、rate_limit_rps、download_concurrency (1..64)、max_retries (0..16)"
         );
         if let Some(proxy) = &s.proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 yemapt.proxy"))?;
+            validate_proxy(proxy, "yemapt.proxy")?;
         }
         let mut ids = HashSet::new();
         for c in &cfg.clients {
@@ -797,6 +849,9 @@ impl Config {
                 "clients[{}].url 无效",
                 c.id
             );
+            if let Some(proxy) = &c.proxy {
+                validate_proxy(proxy, &format!("clients[{}].proxy", c.id))?;
+            }
             for (key, value) in &c.headers {
                 reqwest::header::HeaderName::from_bytes(key.as_bytes())
                     .context("自定义 headers 名称无效")?;
@@ -860,6 +915,10 @@ impl Config {
             "daemon.tasks.seed.interval 必须大于 0"
         );
         ensure!(
+            cfg.daemon.tasks.repair.interval.0 > 0,
+            "daemon.tasks.repair.interval 必须大于 0"
+        );
+        ensure!(
             matches!(
                 cfg.logging.level.as_str(),
                 "error" | "warn" | "info" | "debug" | "trace"
@@ -869,14 +928,7 @@ impl Config {
         );
         Ok(cfg)
     }
-    pub fn require(&self, ids: &[String]) -> Result<()> {
-        if self.yemapt.auth_key.is_empty() {
-            return Err(ConfigError::field(
-                "yemapt.auth_key",
-                "请填写 yemapt.auth_key 或 auth_key_file",
-            )
-            .into());
-        }
+    pub fn require_clients(&self, ids: &[String]) -> Result<()> {
         ensure!(
             self.clients.iter().any(|c| c.enabled),
             "请至少启用一个 clients 实例"
@@ -888,6 +940,16 @@ impl Config {
             )
         }
         Ok(())
+    }
+    pub fn require(&self, ids: &[String]) -> Result<()> {
+        if self.yemapt.auth_key.is_empty() {
+            return Err(ConfigError::field(
+                "yemapt.auth_key",
+                "请填写 yemapt.auth_key 或 auth_key_file",
+            )
+            .into());
+        }
+        self.require_clients(ids)
     }
 }
 

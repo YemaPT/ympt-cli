@@ -1,9 +1,19 @@
 PYTHON ?= python3
+.DEFAULT_GOAL := test
 TARGET ?= $(shell uname -m | sed 's/^arm64$$/aarch64/')-unknown-linux-musl
 export YMPT_BIN ?= target/debug/ympt
 
-.PHONY: test security remote docker fuzz-smoke docs
+.PHONY: ui browser test security remote docker fuzz-smoke docs
+ui:
+	$(PYTHON) ui/package.py
+	cargo build --locked
+
+browser:
+	cargo build --locked
+	$(PYTHON) tests/browser.py -v
+
 test:
+	$(PYTHON) ui/package.py --check
 	$(PYTHON) ci/test_preview_install.py
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
@@ -12,6 +22,8 @@ test:
 	$(PYTHON) ci/test_version.py
 	$(PYTHON) ci/test_security.py
 	$(PYTHON) tests/integration.py -v
+	$(PYTHON) tests/web.py -v
+	cargo check --locked --no-default-features
 	$(PYTHON) tests/benchmark.py
 	sh tests/install.sh
 

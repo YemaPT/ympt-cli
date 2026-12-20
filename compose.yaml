@@ -4,8 +4,12 @@ services:
     user: "${YMPT_USER:-0:0}"
     build: .
     restart: unless-stopped
+    ports:
+      - "28732:28732"
     environment:
       TZ: "${TZ:-UTC}"
+      # YMPT_WEB_LISTEN: 0.0.0.0:28732
+      # YMPT_WEB_ORIGIN: https://ympt.example.org
     command: ["daemon"]
     stop_grace_period: 2m
     volumes:

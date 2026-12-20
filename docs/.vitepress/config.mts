@@ -5,7 +5,7 @@ const branch = process.env.GITHUB_REF_NAME === 'main' ? 'main' : 'dev'
 const groups = [
   ['从这里开始', [
     ['第一次辅种', 'guide/getting-started'], ['安装', 'guide/installation'],
-    ['升级与渠道', 'guide/upgrade'], ['从 yema 迁移', 'guide/migration'], ['常见问题', 'guide/faq']
+    ['Web 管理台', 'guide/web'], ['升级与渠道', 'guide/upgrade'], ['从 yema 迁移', 'guide/migration'], ['常见问题', 'guide/faq']
   ]],
   ['下载器', [
     ['支持能力', 'clients/'], ['qBittorrent', 'clients/qbittorrent'], ['Transmission', 'clients/transmission'],

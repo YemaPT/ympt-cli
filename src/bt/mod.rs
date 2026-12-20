@@ -1,4 +1,5 @@
 mod qb;
+mod repair;
 mod rpc;
 mod rt;
 use crate::{
@@ -62,7 +63,7 @@ pub struct Plan<'a> {
     pub update: bool,
 }
 impl<'a> Bt<'a> {
-    pub fn connect(c: &'a Client, domains: &'a [String]) -> Result<Self> {
+    pub fn connect(c: &'a Client, domains: &'a [String], proxy_mode: ProxyMode) -> Result<Self> {
         let mut h = reqwest::header::HeaderMap::new();
         for (k, v) in &c.headers {
             h.insert(
@@ -70,16 +71,21 @@ impl<'a> Bt<'a> {
                 v.parse()?,
             );
         }
-        let http = http::builder(c.timeout.duration())
-            .cookie_store(true)
-            .default_headers(h)
-            .danger_accept_invalid_certs(c.tls_skip_verify)
-            .build()?;
+        let http = http::apply_proxy(
+            http::builder(c.timeout.duration()),
+            proxy_mode,
+            c.proxy.as_deref(),
+            &format!("clients[{}].proxy", c.id),
+        )?
+        .cookie_store(true)
+        .default_headers(h)
+        .danger_accept_invalid_certs(c.tls_skip_verify)
+        .build()?;
         let mut bt = Self {
             c,
             domains,
             http,
-            pool: Pool::new(c)?,
+            pool: Pool::new(c, proxy_mode)?,
             session: Mutex::new(String::new()),
             version: 0,
             label: false,
@@ -267,6 +273,27 @@ impl<'a> Bt<'a> {
             interval = Duration::from_millis(250);
         }
     }
+    fn remove_task(&self, h: &str) -> Result<()> {
+        match self.c.kind {
+            Kind::Qbittorrent => {
+                self.qb_post("delete", &[("hashes", h), ("deleteFiles", "false")])?
+            }
+            Kind::Transmission => {
+                self.tr(
+                    "torrent-remove",
+                    json!({"ids":[h],"delete-local-data":false}),
+                )?;
+            }
+            Kind::Deluge => ensure!(
+                self.deluge("core.remove_torrent", json!([h, false]))? == true,
+                "Deluge 移除失败"
+            ),
+            Kind::Rtorrent => {
+                self.xml("d.erase", &[json!(h.to_uppercase())])?;
+            }
+        }
+        Ok(())
+    }
     pub fn inject(&self, old: &Task, torrent: &Torrent, takeover: bool) -> Result<&'static str> {
         let p = &self.c.seed.policy;
         // Always re-read mutable client state immediately before any write.
@@ -346,24 +373,7 @@ impl<'a> Bt<'a> {
         }
         if replace {
             self.confirm_replacement(&t, torrent, &ids)?;
-            match self.c.kind {
-                Kind::Qbittorrent => {
-                    self.qb_post("delete", &[("hashes", &t.hash), ("deleteFiles", "false")])?
-                }
-                Kind::Transmission => {
-                    self.tr(
-                        "torrent-remove",
-                        json!({"ids":[t.hash],"delete-local-data":false}),
-                    )?;
-                }
-                Kind::Deluge => ensure!(
-                    self.deluge("core.remove_torrent", json!([t.hash, false]))? == true,
-                    "Deluge 移除失败"
-                ),
-                Kind::Rtorrent => {
-                    self.xml("d.erase", &[json!(t.hash.to_uppercase())])?;
-                }
-            }
+            self.remove_task(&t.hash)?;
         }
         Ok(if takeover { "taken_over" } else { "added" })
     }

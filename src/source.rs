@@ -190,9 +190,14 @@ pub(crate) fn remote_path(original: &str, root: &str, maps: &[Mapping]) -> Resul
     Ok(path)
 }
 impl Pool {
-    pub fn new(c: &Client) -> Result<Self> {
-        let mut builder =
-            http::builder(c.timeout.duration()).danger_accept_invalid_certs(c.tls_skip_verify);
+    pub fn new(c: &Client, proxy_mode: ProxyMode) -> Result<Self> {
+        let mut builder = http::apply_proxy(
+            http::builder(c.timeout.duration()),
+            proxy_mode,
+            c.proxy.as_deref(),
+            &format!("clients[{}].proxy", c.id),
+        )?
+        .danger_accept_invalid_certs(c.tls_skip_verify);
         if let Some(path) = &c.torrent_source.ca_file {
             builder = builder
                 .add_root_certificate(reqwest::Certificate::from_pem(&fs::read(expand(path))?)?);

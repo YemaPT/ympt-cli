@@ -131,7 +131,7 @@ fn wizard(path: &Path) -> Result<String> {
         .interact()?;
     let mut raw = json!({"yemapt":{"auth_key":key},"seed":{"policy":{"enable_takeover":false}}});
     let c = Config::parse(&serde_saphyr::to_string(&raw)?)?;
-    let uid = Api::new(&c.yemapt)?.user()?;
+    let uid = Api::new(&c.yemapt, c.network.proxy_mode)?.user()?;
     raw["yemapt"]["expected_user_id"] = json!(uid);
     loop {
         let types = ["qbittorrent", "transmission", "deluge", "rtorrent"];

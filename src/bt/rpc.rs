@@ -72,6 +72,13 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "downloadDir"),
                     source: strval(v, "torrentFile"),
+                    progress_percent: v["percentDone"].as_f64().map(|x| x * 100.0),
+                    missing: matches!(status, 0 | 3 | 4)
+                        && v["error"] == 0
+                        && num(v, "leftUntilDone") > 0
+                        && v["percentDone"]
+                            .as_f64()
+                            .is_some_and(|n| (0.0..1.0).contains(&n)),
                     complete,
                     state: status.to_string(),
                     size: num(v, "totalSize"),
@@ -138,7 +145,7 @@ impl Bt<'_> {
         if a.update {
             self.tr("torrent-reannounce", json!({"ids":[h]}))?;
         } else if a.recheck {
-            self.tr("torrent-verify", json!({"ids":[h]}))?;
+            self.recheck(h)?;
         } else if !a.paused {
             self.tr("torrent-start", json!({"ids":[h]}))?;
         }
@@ -217,6 +224,15 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "save_path"),
                     source: String::new(),
+                    progress_percent: v["progress"].as_f64(),
+                    missing: matches!(state.as_str(), "Paused" | "Downloading" | "Queued")
+                        && v["is_finished"] == false
+                        && v["progress"]
+                            .as_f64()
+                            .is_some_and(|n| (0.0..100.0).contains(&n))
+                        && v["total_done"]
+                            .as_u64()
+                            .is_some_and(|n| n < num(v, "total_size")),
                     complete: v["progress"].as_f64() == Some(100.)
                         && v["is_finished"] == true
                         && num(v, "total_done") >= num(v, "total_size")
@@ -280,7 +296,7 @@ impl Bt<'_> {
                 "Deluge 未确认添加"
             );
             if a.recheck {
-                self.deluge("core.force_recheck", json!([[h]]))?;
+                self.recheck(h)?;
             }
         }
         if self.label && !label.is_empty() {

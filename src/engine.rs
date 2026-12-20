@@ -26,7 +26,7 @@ pub struct Sessions<'a> {
 }
 impl<'a> Sessions<'a> {
     pub fn open(c: &'a Config, ids: &[String], strict: bool) -> Result<Self> {
-        let api = Api::new(&c.yemapt)?;
+        let api = Api::new(&c.yemapt, c.network.proxy_mode)?;
         let mut clients = vec![];
         let mut missing = 0;
         for client in c
@@ -34,12 +34,14 @@ impl<'a> Sessions<'a> {
             .iter()
             .filter(|c| c.enabled && (ids.is_empty() || ids.contains(&c.id)))
         {
-            match Bt::connect(client, &c.yemapt.tracker_domains).with_context(|| {
-                ConfigError::field(
-                    format!("clients[{}].password", client.id),
-                    "登录失败，请检查 url、username、password",
-                )
-            }) {
+            match Bt::connect(client, &c.yemapt.tracker_domains, c.network.proxy_mode).with_context(
+                || {
+                    ConfigError::field(
+                        format!("clients[{}].password", client.id),
+                        "登录失败，请检查 url、username、password",
+                    )
+                },
+            ) {
                 Ok(b) => clients.push(b),
                 Err(e) if strict => return Err(e),
                 Err(e) => {
@@ -55,8 +57,7 @@ impl<'a> Sessions<'a> {
             missing,
         })
     }
-    pub fn check(&self) -> Result<Value> {
-        let uid = self.api.user()?;
+    fn check_client_sessions(&self) -> Result<(Vec<Value>, BTreeSet<String>)> {
         let mut clients = vec![];
         let mut hashes = BTreeSet::new();
         for b in &self.clients {
@@ -89,13 +90,23 @@ impl<'a> Sessions<'a> {
                 if let Some(probe) = &probe {
                     crate::links::probe_source(b.c, probe.path(), t, &files)?;
                 }
-                sampled += 1
+                sampled += 1;
             }
             if let Some(probe) = probe {
                 probe.close().context("link_dir 测试目录清理失败")?;
             }
             clients.push(json!({"client":b.c.id,"sampled":sampled,"tasks":tasks.len()}));
         }
+        Ok((clients, hashes))
+    }
+    #[cfg(feature = "web")]
+    pub fn check_clients(&self) -> Result<Value> {
+        let (clients, _) = self.check_client_sessions()?;
+        Ok(json!({"ok":true,"clients":clients}))
+    }
+    pub fn check(&self) -> Result<Value> {
+        let uid = self.api.user()?;
+        let (clients, mut hashes) = self.check_client_sessions()?;
         if hashes.is_empty() {
             hashes.insert("0".repeat(40));
         }
@@ -114,10 +125,12 @@ struct Job {
     id: u64,
     task: Task,
     takeover: bool,
+    repair: Option<Task>,
     row: usize,
 }
 #[derive(Default)]
 struct Report {
+    web_account: Option<u64>,
     rows: Vec<Value>,
     scanned: usize,
     added: usize,
@@ -134,6 +147,13 @@ impl Report {
         let n = self.rows.len();
         self.rows
             .push(json!({"client":client,"info_hash":t.hash,"name":t.name,"status":status}));
+        if let Some(uid) = self.web_account {
+            self.rows[n]["account_id"] = json!(uid);
+            self.rows[n]["size"] = json!(t.size);
+        }
+        if status == "repair" {
+            self.rows[n]["progress_percent"] = json!(t.progress_percent);
+        }
         n
     }
     fn summary(&self) -> Value {
@@ -485,6 +505,7 @@ fn plan(
         if (p.max_add_per_run > 0 && *count >= p.max_add_per_run)
             || args.limit.is_some_and(|n| jobs.len() >= n)
         {
+            row["actionable"] = json!(false);
             row["result"] = json!("limited");
             continue;
         }
@@ -495,8 +516,132 @@ fn plan(
             id,
             task: t.clone(),
             takeover,
+            repair: None,
             row: n,
         });
+    }
+    Ok(jobs)
+}
+fn plan_repairs(s: &Sessions, uid: u64, args: &SeedArgs, r: &mut Report) -> Result<Vec<Job>> {
+    let mut jobs = Vec::new();
+    for (idx, bt) in s.clients.iter().enumerate() {
+        let c = bt.c;
+        let p = &c.seed.policy;
+        let tasks = match bt.list(&[]) {
+            Ok(tasks) => tasks,
+            Err(e) => {
+                r.error(e.context(format!("{} 扫描失败", c.id)));
+                continue;
+            }
+        };
+        r.scanned += tasks.len();
+        let mut sources = HashMap::new();
+        for t in &tasks {
+            if t.complete && valid_hash(&t.hash) {
+                sources
+                    .entry((&t.dir, t.size))
+                    .or_insert_with(Vec::new)
+                    .push(t);
+            }
+        }
+        let mut count = 0;
+        for mut target in tasks
+            .iter()
+            .filter(|t| {
+                t.missing
+                    && valid_hash(&t.hash)
+                    && (args.info_hash.is_empty() || args.info_hash.contains(&t.hash))
+            })
+            .cloned()
+        {
+            ensure!(!STOP.load(Ordering::Relaxed), "收到停止信号");
+            let before = r.rows.len();
+            let result = (|| -> Result<()> {
+                target.trackers = bt.trackers(&target)?;
+                let [url] = target.trackers.as_slice() else {
+                    return Ok(());
+                };
+                let Some((user, id)) = owner(url, bt.domains) else {
+                    return Ok(());
+                };
+                if user != uid {
+                    return Ok(());
+                }
+                let row = r.row(&c.id, &target, "repair");
+                r.rows[row]["torrent_id"] = json!(id);
+                r.rows[row]["uid"] = json!(uid);
+                r.rows[row]["actionable"] = json!(false);
+                if !p.enable_cross_seed {
+                    r.rows[row]["result"] = json!("protected");
+                    return Ok(());
+                }
+                let mut found = None;
+                for &candidate in sources
+                    .get(&(&target.dir, target.size))
+                    .into_iter()
+                    .flatten()
+                {
+                    let mut source = candidate.clone();
+                    source.trackers = bt.trackers(&source)?;
+                    if !bt.external(&source)
+                        || !source.selected(&c.seed.filter, args.tracker.as_deref())
+                    {
+                        continue;
+                    }
+                    source.files = bt.layout(&source)?;
+                    if source.files != bt.partial_layout(&target)? {
+                        continue;
+                    }
+                    let pieces = bt.pieces(&source)?;
+                    if pieces != bt.pieces(&target)? {
+                        continue;
+                    }
+                    if found.is_some() {
+                        r.rows[row]["result"] = json!("multiple_sources");
+                        return Ok(());
+                    }
+                    found = Some((source, pieces));
+                }
+                let Some((task, pieces)) = found else {
+                    r.rows[row]["result"] = json!("no_source");
+                    return Ok(());
+                };
+                r.rows[row]["source_hash"] = json!(task.hash);
+                let hosts = task
+                    .trackers
+                    .iter()
+                    .filter_map(|url| reqwest::Url::parse(url).ok())
+                    .filter_map(|url| url.host_str().map(str::to_owned))
+                    .collect::<BTreeSet<_>>();
+                r.rows[row]["source_trackers"] = json!(hosts);
+                if (p.max_add_per_run > 0 && count >= p.max_add_per_run)
+                    || args.limit.is_some_and(|n| jobs.len() >= n)
+                {
+                    r.rows[row]["result"] = json!("limited");
+                    return Ok(());
+                }
+                r.rows[row]["actionable"] = json!(true);
+                count += 1;
+                jobs.push(Job {
+                    idx,
+                    pieces,
+                    id,
+                    task,
+                    takeover: false,
+                    repair: Some(target.clone()),
+                    row,
+                });
+                Ok(())
+            })();
+            if let Err(e) = result {
+                if r.rows.len() == before {
+                    r.row(&c.id, &target, "repair");
+                }
+                r.rows[before]["result"] = json!("failed");
+                r.rows[before]["actionable"] = json!(false);
+                r.error(e.context(format!("{} {} 修复匹配失败", c.id, target.hash)));
+            }
+        }
     }
     Ok(jobs)
 }
@@ -509,7 +654,13 @@ fn confirm(jobs: &mut Vec<Job>) -> Result<()> {
             "info",
             &format!(
                 "{} {} {}",
-                if j.takeover { "接管" } else { "新增" },
+                if let Some(target) = &j.repair {
+                    format!("移除辅种任务 {}（保留文件），请求校验外站原种", target.hash)
+                } else if j.takeover {
+                    "接管".into()
+                } else {
+                    "新增".into()
+                },
                 j.task.hash,
                 j.task.name.escape_debug()
             ),
@@ -548,6 +699,35 @@ fn confirm(jobs: &mut Vec<Job>) -> Result<()> {
     }
     Ok(())
 }
+fn execute_repairs(s: &Sessions, db: &Db, uid: u64, jobs: &[Job], r: &mut Report) -> Result<()> {
+    for job in jobs {
+        if STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        let bt = &s.clients[job.idx];
+        let client = &bt.c.id;
+        let target = job.repair.as_ref().context("缺少待修复的本站任务")?;
+        db.invalidate(client, &job.task.hash)?;
+        db.invalidate(client, &target.hash)?;
+        let result = match bt.repair_source(&job.task, target, &job.pieces, uid) {
+            Ok(()) => "recheck_requested",
+            Err(e) => {
+                if r.web_account.is_some() {
+                    r.rows[job.row]["reason"] =
+                        json!("修复未完成，请核对原种和本站任务的实时进度及校验状态");
+                }
+                r.error(e.context(format!(
+                    "{} {} 修复失败，请检查下载器任务状态",
+                    client, target.hash
+                )));
+                "failed"
+            }
+        };
+        r.rows[job.row]["result"] = json!(result);
+        log("info", &format!("{client} {} {result}", target.hash));
+    }
+    Ok(())
+}
 fn execute(
     s: &Sessions,
     c: &Config,
@@ -572,6 +752,7 @@ fn execute(
             }
             let bt = &s.clients[j.idx];
             let client = &bt.c.id;
+            let mut stage = "获取目标种子失败，请核对账号权限和站点收录状态";
             let action = (|| -> Result<_> {
                 let mut id = j.id;
                 let torrent = match result {
@@ -592,6 +773,7 @@ fn execute(
                     }
                     x => x?,
                 };
+                stage = "记录元数据失败，请检查缓存库写入权限";
                 db.remember(&j.pieces, id, &torrent.files, torrent.multi)?;
                 db.put_local(
                     &torrent.hash,
@@ -613,6 +795,7 @@ fn execute(
                 }
                 db.invalidate(client, &j.task.hash)?;
                 db.invalidate(client, &torrent.hash)?;
+                stage = "下载器写入失败，请核对任务状态、目录映射和下载器权限";
                 let result = bt.inject(&j.task, &torrent, j.takeover);
                 last = Some(Instant::now());
                 result
@@ -627,6 +810,9 @@ fn execute(
                     out
                 }
                 Err(e) => {
+                    if r.web_account.is_some() {
+                        r.rows[j.row]["reason"] = json!(stage);
+                    }
                     r.error(e.context(format!(
                         "{} {} 执行失败，请核对下载器任务状态",
                         client, j.task.hash
@@ -641,53 +827,120 @@ fn execute(
     Ok(())
 }
 pub fn run(s: &mut Sessions, c: &Config, db: &Db, args: &SeedArgs, trigger: &str) -> Result<Value> {
+    run_checked(s, c, db, args, trigger, None)
+}
+
+/// UI approvals are bound to the server's preview, including repair source,
+/// target id and ownership. Reject a changed plan before performing any write.
+pub(crate) fn run_checked(
+    s: &mut Sessions,
+    c: &Config,
+    db: &Db,
+    args: &SeedArgs,
+    trigger: &str,
+    approved: Option<&[Value]>,
+) -> Result<Value> {
     let start = db::now();
     let uid = s.api.user()?;
     let mut r = Report {
         failed: s.missing,
+        web_account: trigger.starts_with("web").then_some(uid),
         ..Report::default()
     };
-    let mut groups = vec![];
-    let mut active = 0;
-    for (i, bt) in s.clients.iter_mut().enumerate() {
-        let result = bt.list(&args.info_hash).or_else(|e| {
-            if matches!(trigger, "daemon" | "event") {
-                bt.login()?;
-                bt.list(&args.info_hash)
-            } else {
-                Err(e)
+    let mut jobs = if args.repairing() {
+        plan_repairs(s, uid, args, &mut r)?
+    } else {
+        let mut groups = vec![];
+        let mut active = 0;
+        for (i, bt) in s.clients.iter_mut().enumerate() {
+            let result = bt.list(&args.info_hash).or_else(|e| {
+                if matches!(trigger, "daemon" | "event") {
+                    bt.login()?;
+                    bt.list(&args.info_hash)
+                } else {
+                    Err(e)
+                }
+            });
+            match result {
+                Ok(tasks) => {
+                    active += 1;
+                    groups.extend(scan(bt, i, tasks, db, &mut r, args)?)
+                }
+                Err(e) => r.error(e.context(format!("下载器 {} 扫描失败", bt.c.id))),
             }
-        });
-        match result {
-            Ok(tasks) => {
-                active += 1;
-                groups.extend(scan(bt, i, tasks, db, &mut r, args)?)
-            }
-            Err(e) => r.error(e.context(format!("下载器 {} 扫描失败", bt.c.id))),
         }
+        if active == 0 {
+            bail!("所有下载器均无法扫描")
+        }
+        plan(groups, s, db, uid, args, &mut r)?
+    };
+    if let Some(rows) = approved {
+        ensure!(
+            r.failed == 0
+                && jobs.len() == rows.len()
+                && jobs.iter().all(|job| {
+                    let actual = &r.rows[job.row];
+                    rows.iter().any(|row| {
+                        [
+                            "client",
+                            "info_hash",
+                            "torrent_id",
+                            "pieces_hash",
+                            "uid",
+                            "status",
+                            "source_hash",
+                            "account_id",
+                        ]
+                        .iter()
+                        .all(|key| row[*key] == actual[*key])
+                    })
+                }),
+            "任务状态已改变，请重新预演"
+        );
     }
-    if active == 0 {
-        bail!("所有下载器均无法扫描")
-    }
-    let mut jobs = plan(groups, s, db, uid, args, &mut r)?;
     if !args.preview() {
         if !args.yes {
             confirm(&mut jobs)?
         }
-        execute(s, c, db, uid, &jobs, &mut r)?;
+        if args.repairing() {
+            execute_repairs(s, db, uid, &jobs, &mut r)?;
+        } else {
+            execute(s, c, db, uid, &jobs, &mut r)?;
+        }
     }
     for row in &r.rows {
         *r.counts
             .entry(row["status"].as_str().unwrap_or("unknown").into())
             .or_default() += 1;
     }
-    let summary = r.summary();
-    if args.action.is_none() {
+    let mut summary = r.summary();
+    if args.repairing() {
+        summary["actionable"] = json!(
+            r.rows
+                .iter()
+                .filter(|row| row["actionable"] == true)
+                .count()
+        );
+        summary["recheck_requested"] = json!(
+            r.rows
+                .iter()
+                .filter(|row| row["result"] == "recheck_requested")
+                .count()
+        );
+    }
+    if args.action.is_none() || args.repairing() {
         db.history(start, trigger, &summary)?
     }
     r.rows.retain(|row| match args.filter() {
         "all" => true,
         "actionable" => row["actionable"] == true,
+        "performed" => {
+            row["status"] == "failed"
+                || matches!(
+                    row["result"].as_str(),
+                    Some("added" | "taken_over" | "recheck_requested" | "failed")
+                )
+        }
         "mismatch" => row["layout"] == "mismatch",
         "takeover" => row["status"] == "takeover" || row["status"] == "protected",
         x => row["status"] == x,

@@ -48,6 +48,10 @@ To return to stable, run `ympt upgrade --channel stable` or recreate the contain
 
 </details>
 
+## Web management
+
+Run `ympt web --open` and sign in at `http://127.0.0.1:28732` with `admin` / `adminadmin` on a fresh installation. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is `0.0.0.0:28732` (configurable via `-p`, `--listen`, or `YMPT_WEB_LISTEN`). Use a trusted network, change the password immediately under 系统设置 → 管理账号 and keep the port off the public internet. `ympt daemon` starts scheduling together with the Web UI by default (pass `--no-web` for headless mode); existing schedules may execute immediately. See the [Web guide](https://yemapt.github.io/ympt-cli/guide/web.html).
+
 ## First run
 
 Have your YemaPT API Auth Key and client credentials ready. Skip initialization if you already have a configuration.
@@ -57,6 +61,10 @@ ympt config init
 ympt config check
 ympt seed --dry-run
 ```
+
+Checks and dry runs list only actionable tasks. After execution, the table and JSON `items` show only actions and failures. The summary covers the full scan. Use `--filter all` to include skipped tasks.
+
+Run `ympt seed repair --dry-run` to find incomplete YemaPT tasks with a single matching source from another tracker on the same client. After confirmation, `ympt seed repair` removes the YemaPT task, keeps the files and requests a source recheck. It returns without waiting for verification. Once the source is complete, run `ympt seed` separately to cross-seed again.
 
 Dry runs may populate the cache but leave client tasks unchanged. A pending layout needs further verification. After checking ownership and paths, run `ympt seed --mode cross-seed --limit 1` and confirm interactively. Account takeover is disabled by default. Only manage authorized tasks.
 

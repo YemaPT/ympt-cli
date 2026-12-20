@@ -6,14 +6,25 @@ edition = "2024"
 rust-version = "1.89"
 readme = "README.md"
 homepage = "https://yemapt.github.io/ympt-cli/"
-include = ["src/**", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
+include = ["src/**", "ui/*.tsx", "ui/*.json", "ui/logo.png", "ui/package.py", "ui/web.*", "ui/NSH-LICENSE", "examples/*.yaml", "tests/minisign.pub", "build.rs", "Cargo.*", "README*.md", "LICENSE", "docs/public/logo-128.png", "docs/public/terminal.svg", "CHANGELOG.md", "CONTRIBUTING.md", "SECURITY.md", "TESTING.md"]
 keywords = ["bittorrent", "cli", "cross-seed"]
 categories = ["command-line-utilities"]
 description = "YemaPT 辅种与定时巡检"
 repository = "https://github.com/YemaPT/ympt-cli"
 
+[features]
+default = ["web"]
+web = ["dep:ring", "dep:axum", "dep:futures-util", "dep:getrandom", "dep:if-addrs", "tokio/sync"]
+
 [dependencies]
+ring = {version="0.17", optional=true}
+futures-util = {version="0.3", optional=true, default-features=false, features=["std"]}
+axum = {version="0.8", optional=true, default-features=false, features=["http1","tokio","json"]}
+getrandom = {version="0.4", optional=true}
+if-addrs = {version="0.16", optional=true}
 anyhow = "1"
+flate2 = "1"
+tar = {version="0.4", default-features=false}
 base64 = "0.23"
 clap = { version="4", features=["derive","env"] }
 clap_complete = "4"
@@ -23,7 +34,7 @@ hex = "0.4"
 httparse = "1"
 jiff = "1"
 minisign-verify = "0.2"
-reqwest = {version="0.12",default-features=false,features=["blocking","cookies","json","multipart","rustls-tls","socks"]}
+reqwest = {version="0.12",default-features=false,features=["blocking","cookies","json","multipart","rustls-tls","socks","system-proxy"]}
 roxmltree = "0.21"
 rusqlite = { version="0.44.0", features=["bundled","fallible_uint"] }
 russh = {version="0.66",default-features=false,features=["ring","rsa"]}
@@ -47,10 +58,15 @@ webpki-roots = "1"
 ctrlc = "3"
 zip = {version="9.9", default-features=false, features=["deflate-flate2-zlib-rs"]}
 
+[target.'cfg(target_os = "macos")'.dependencies]
+system-configuration = "0.8"
+
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
-flate2 = "1"
-tar = {version="0.4", default-features=false}
+
+# Keep PBKDF2 login latency practical in local development and browser tests.
+[profile.dev.package.ring]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

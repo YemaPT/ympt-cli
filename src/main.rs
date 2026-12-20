@@ -12,6 +12,8 @@ mod init;
 mod links;
 mod source;
 mod upgrade;
+#[cfg(feature = "web")]
+mod web;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::*;
@@ -31,6 +33,8 @@ use std::{
 
 static PROGRESS: AtomicBool = AtomicBool::new(false);
 fn progress(stage: &str, done: usize, total: usize) {
+    #[cfg(feature = "web")]
+    web::progress(stage, done, total);
     if PROGRESS.load(Ordering::Relaxed)
         && (done == total || done == 0 || done.is_multiple_of((total / 100).max(1)))
     {
@@ -88,6 +92,26 @@ fn level(s: &str) -> u8 {
     }
 }
 fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<()> {
+    set_logger(LogOptions::from(cli), home, path, c)
+}
+#[derive(Clone, Copy)]
+struct LogOptions {
+    verbose: u8,
+    json: bool,
+    quiet: bool,
+    color: bool,
+}
+impl From<&Cli> for LogOptions {
+    fn from(cli: &Cli) -> Self {
+        Self {
+            verbose: cli.verbose,
+            json: cli.json,
+            quiet: cli.quiet,
+            color: cli.color == "always" || cli.color == "auto" && std::io::stderr().is_terminal(),
+        }
+    }
+}
+fn set_logger(cli: LogOptions, home: &Path, path: &Path, c: Option<&Config>) -> Result<()> {
     let l = c.map(|c| &c.logging);
     let dir = l
         .filter(|x| x.file_enabled)
@@ -107,7 +131,7 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
         },
         json: cli.json || l.is_some_and(|x| x.format == "json"),
         quiet: cli.quiet,
-        color: cli.color == "always" || cli.color == "auto" && std::io::stderr().is_terminal(),
+        color: cli.color,
         max: l.map_or(14, |x| x.max_files),
         date: String::new(),
         file: None,
@@ -116,9 +140,9 @@ fn configure(cli: &Cli, home: &Path, path: &Path, c: Option<&Config>) -> Result<
     Ok(())
 }
 fn log(kind: &str, msg: &str) {
-    log_record(kind, msg, None)
+    log_record(kind, msg, None, true)
 }
-fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
+fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>, console: bool) {
     let Ok(mut guard) = LOGGER.lock() else { return };
     let Some(l) = guard.as_mut() else {
         eprintln!("{msg}");
@@ -127,6 +151,8 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     if level(kind) > l.level {
         return;
     }
+    #[cfg(feature = "web")]
+    web::changed();
     let now = jiff::ZonedDateTime::now();
     let msg = msg.replace('\x1b', "");
     let line = if l.json {
@@ -139,7 +165,7 @@ fn log_record(kind: &str, msg: &str, field: Option<(&str, &str)>) {
     } else {
         format!("[{kind}] {msg}")
     };
-    if !l.quiet || kind == "error" {
+    if (console && !l.quiet) || kind == "error" {
         if l.color && !l.json && kind == "error" {
             eprintln!("\x1b[31m{line}\x1b[0m")
         } else {
@@ -220,6 +246,7 @@ fn diagnose(e: &anyhow::Error) {
             path.display()
         ),
         field.map(|x| (x, loc.as_str())),
+        true,
     );
 }
 fn lock(path: &Path) -> Result<File> {
@@ -275,38 +302,59 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
     }
     if let (Some(items), Some(s)) = (v["items"].as_array(), v.get("summary")) {
         use unicode_width::UnicodeWidthStr;
-        let mut rows = vec![
-            [
-                "客户端",
-                "状态",
-                "Torrent ID",
-                "UID",
-                "布局",
-                "结果",
-                "名称",
-            ]
-            .map(String::from),
+        let repair = matches!(&cli.command, Command::Seed(a) if a.repairing());
+        let mut fields = vec![
+            ("client", "客户端"),
+            ("status", "状态"),
+            ("torrent_id", "Torrent ID"),
         ];
-        for item in items {
+        if repair {
+            fields.extend([
+                ("progress_percent", "进度"),
+                ("source_trackers", "原种站点"),
+            ]);
+        } else {
+            fields.extend([("uid", "UID"), ("layout", "布局")]);
+        }
+        if !repair || items.iter().any(|item| !item["result"].is_null()) {
+            fields.push(("result", "结果"));
+        }
+        let name_column = fields.len();
+        fields.push(("name", "名称"));
+        let mut rows = Vec::new();
+        if !items.is_empty() {
             rows.push(
-                [
-                    "client",
-                    "status",
-                    "torrent_id",
-                    "uid",
-                    "layout",
-                    "result",
-                    "name",
-                ]
-                .map(|k| match &item[k] {
-                    Value::Null => "-".into(),
-                    Value::String(s) => s.replace(char::is_control, " "),
-                    x => x.to_string(),
-                }),
+                fields
+                    .iter()
+                    .map(|(_, label)| label.to_string())
+                    .collect::<Vec<_>>(),
             );
         }
-        let widths: [usize; 7] =
-            std::array::from_fn(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24));
+        for item in items {
+            rows.push(
+                fields
+                    .iter()
+                    .map(|&(key, _)| match (key, &item[key]) {
+                        ("progress_percent", Value::Number(n)) => match n.as_f64() {
+                            Some(p) if p >= 99.995 => ">99.99%".into(),
+                            Some(p) => format!("{p:.2}%"),
+                            None => "-".into(),
+                        },
+                        ("source_trackers", Value::Array(hosts)) => hosts
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        (_, Value::Null) => "-".into(),
+                        (_, Value::String(s)) => s.replace(char::is_control, " "),
+                        (_, x) => x.to_string(),
+                    })
+                    .collect(),
+            );
+        }
+        let widths: Vec<usize> = (0..name_column)
+            .map(|i| rows.iter().map(|r| r[i].width()).max().unwrap_or(0).min(24))
+            .collect();
         let tty = std::io::stdout().is_terminal();
         let columns = dialoguer::console::Term::stdout()
             .size_checked()
@@ -315,7 +363,7 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
             .or_else(|| std::env::var("COLUMNS").ok()?.parse().ok())
             .unwrap_or(120);
         let name_width = columns
-            .saturating_sub(widths[..6].iter().sum::<usize>() + 12)
+            .saturating_sub(widths.iter().sum::<usize>() + 2 * name_column)
             .max(8);
         for row in rows {
             if !tty {
@@ -323,7 +371,11 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                 continue;
             }
             for (i, mut field) in row.into_iter().enumerate() {
-                let w = if i == 6 { name_width } else { widths[i] };
+                let w = if i == name_column {
+                    name_width
+                } else {
+                    widths[i]
+                };
                 if field.width() > w {
                     let mut short = String::new();
                     for ch in field.chars() {
@@ -335,7 +387,7 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                     }
                     field = short + "…";
                 }
-                if i == 6 {
+                if i == name_column {
                     writeln!(out, "{field}")?
                 } else {
                     write!(
@@ -345,6 +397,13 @@ fn print_value(cli: &Cli, v: &Value) -> std::io::Result<()> {
                     )?
                 }
             }
+        }
+        if repair {
+            return writeln!(
+                out,
+                "扫描 {}  可修复 {}  已请求校验 {}  失败 {}",
+                s["scanned"], s["actionable"], s["recheck_requested"], s["failed"]
+            );
         }
         writeln!(
             out,
@@ -404,8 +463,23 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
         .unwrap_or_else(|| home.join("config.yaml"));
     configure(cli, &home, &path, None)?;
     fs::create_dir_all(&home)?;
-    if let Command::Daemon { once_now, health } = cli.command {
-        return daemon::serve(cli, &home, &path, once_now, health);
+    #[cfg(feature = "web")]
+    match cli.command {
+        Command::Web { listen, port, open } => {
+            return web::serve(cli, &home, &path, listen, port, open, false);
+        }
+        Command::Daemon {
+            no_web: false,
+            health: false,
+            listen,
+            port,
+        } => {
+            return web::serve(cli, &home, &path, listen, port, false, true);
+        }
+        _ => (),
+    }
+    if let Command::Daemon { health, .. } = cli.command {
+        return daemon::serve(cli, &home, &path, health);
     }
     if let Command::Config {
         action: Some(ConfigCmd::Init(i)),
@@ -476,6 +550,14 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                 args.preview() || args.yes || std::io::stdin().is_terminal(),
                 "非 TTY 执行请加 -y，或先使用 --dry-run"
             );
+            ensure!(
+                !args.repairing() || args.mode != "takeover",
+                "repair 不支持接管模式"
+            );
+            ensure!(
+                args.preview() || args.filter.as_deref().is_none_or(|v| v == "all"),
+                "写操作仅支持 --filter all 查看全部明细，其他筛选请配合 check 或 --dry-run"
+            );
             if args.no_cache {
                 c.cache.enabled = false;
             }
@@ -500,13 +582,22 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                 &c,
                 &db,
                 args,
-                if args.info_hash.is_empty() {
+                if args.repairing() {
+                    "repair"
+                } else if args.info_hash.is_empty() {
                     "cli"
                 } else {
                     "hook"
                 },
             )?;
-            log("info", &format!("本轮汇总 {}", result["summary"]));
+            let show_log_summary =
+                !args.repairing() || cli.verbose > 0 || cli.json || args.output == "json";
+            log_record(
+                "info",
+                &format!("本轮汇总 {}", result["summary"]),
+                None,
+                show_log_summary,
+            );
             if result["summary"]["failed"] != 0 {
                 *code = 3
             }
@@ -534,9 +625,12 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
             }
             db.stats()?
         }
-        Command::Upgrade(args) => {
-            upgrade::run(&c.upgrade, args, &resolve(&home, &c.daemon.pid_file))?
-        }
+        Command::Upgrade(args) => upgrade::run(
+            &c.upgrade,
+            c.network.proxy_mode,
+            args,
+            &resolve(&home, &c.daemon.pid_file),
+        )?,
         _ => return Ok(()),
     };
     print_value(cli, &value)?;

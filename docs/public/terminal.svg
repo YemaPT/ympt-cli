@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 282" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 222" role="img" aria-labelledby="title desc">
 <title id="title">ympt seed --dry-run</title>
 <desc id="desc">合成数据预演，扫描三项，一个候选，未写入下载器。</desc>
-<rect width="840" height="282" rx="16" fill="#101b29"/>
+<rect width="840" height="222" rx="16" fill="#101b29"/>
 <path d="M0 44H840" stroke="#283747"/>
 <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="16" fill="#dce6ef">
 <text x="26" y="28" fill="#91a7bd" font-size="13">ympt-cli  /  terminal</text>
@@ -15,25 +15,11 @@
 <text x="586" y="120" fill="#91a7bd">结果</text>
 <text x="664" y="120" fill="#91a7bd">名称</text>
 <text x="26" y="150" fill="#dce6ef">local</text>
-<text x="123" y="150" fill="#dce6ef">incomplete</text>
-<text x="267" y="150" fill="#dce6ef">-</text>
+<text x="123" y="150" fill="#66dfbd">cross-seed</text>
+<text x="267" y="150" fill="#dce6ef">123</text>
 <text x="395" y="150" fill="#dce6ef">-</text>
-<text x="473" y="150" fill="#dce6ef">-</text>
+<text x="473" y="150" fill="#ffce86">pending</text>
 <text x="586" y="150" fill="#dce6ef">-</text>
-<text x="664" y="150" fill="#dce6ef">Series.02.mkv</text>
-<text x="26" y="180" fill="#dce6ef">local</text>
-<text x="123" y="180" fill="#dce6ef">incomplete</text>
-<text x="267" y="180" fill="#dce6ef">-</text>
-<text x="395" y="180" fill="#dce6ef">-</text>
-<text x="473" y="180" fill="#dce6ef">-</text>
-<text x="586" y="180" fill="#dce6ef">-</text>
-<text x="664" y="180" fill="#dce6ef">Series.03.mkv</text>
-<text x="26" y="210" fill="#dce6ef">local</text>
-<text x="123" y="210" fill="#66dfbd">cross-seed</text>
-<text x="267" y="210" fill="#dce6ef">123</text>
-<text x="395" y="210" fill="#dce6ef">-</text>
-<text x="473" y="210" fill="#ffce86">pending</text>
-<text x="586" y="210" fill="#dce6ef">-</text>
-<text x="664" y="210" fill="#dce6ef">sample.dat</text>
-<text x="26" y="254" xml:space="preserve">扫描 3  新增 0  接管 0  失败 0  {&quot;cross-seed&quot;:1,&quot;incomplete&quot;:2}</text>
+<text x="664" y="150" fill="#dce6ef">sample.dat</text>
+<text x="26" y="194" xml:space="preserve">扫描 3  新增 0  接管 0  失败 0  {&quot;cross-seed&quot;:1,&quot;incomplete&quot;:2}</text>
 </g></svg>

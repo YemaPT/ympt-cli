@@ -27,10 +27,32 @@ pub enum Command {
     Man,
     /// 扫描、跨站辅种与账号切换
     Seed(SeedArgs),
-    /// 按配置定期执行，支持热加载
-    Daemon {
+    /// 启动浏览器管理界面，不运行自动巡检
+    #[cfg(feature = "web")]
+    Web {
+        /// 监听地址，如 0.0.0.0:28732 或 127.0.0.1:28733
+        #[arg(long, env = "YMPT_WEB_LISTEN", value_name = "ADDR")]
+        listen: Option<std::net::SocketAddr>,
+        /// 指定监听端口，覆盖监听地址中的端口
+        #[arg(short = 'p', long)]
+        port: Option<u16>,
         #[arg(long)]
-        once_now: bool,
+        open: bool,
+    },
+    /// 按配置定期执行，默认同时开启 Web 管理台
+    Daemon {
+        /// 不启动 Web 管理台，仅运行自动巡检
+        #[cfg(feature = "web")]
+        #[arg(long, conflicts_with = "health")]
+        no_web: bool,
+        /// Web 管理台监听地址，如 0.0.0.0:28732 或 127.0.0.1:28733
+        #[cfg(feature = "web")]
+        #[arg(long, env = "YMPT_WEB_LISTEN", value_name = "ADDR")]
+        listen: Option<std::net::SocketAddr>,
+        /// 指定 Web 管理台监听端口，覆盖监听地址中的端口
+        #[cfg(feature = "web")]
+        #[arg(short = 'p', long, conflicts_with_all = ["no_web", "health"])]
+        port: Option<u16>,
         #[arg(long, hide = true)]
         health: bool,
     },
@@ -115,23 +137,28 @@ pub struct UpgradeArgs {
 }
 #[derive(Subcommand, Clone)]
 pub enum SeedCmd {
+    /// 移除未完成的本站任务并保留文件，触发外站原种校验
+    ///
+    /// 仅处理同一下载器中有唯一匹配外站原种的任务。提交校验后结束，不等待校验、不启动下载、不重新辅种。
+    /// 可用 --dry-run 预演，--info-hash 指定本站任务，--tracker 筛选外站原种。
+    Repair,
     /// 只读核查收录和归属，不下载目标种子
-    Check {
-        #[arg(long,default_value="all",value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete","unsupported_v2"])]
-        filter: String,
-    },
+    Check,
 }
 #[derive(Args, Clone, Default)]
 pub struct SeedArgs {
     #[command(subcommand)]
     pub action: Option<SeedCmd>,
-    #[arg(short = 'n', long)]
+    /// 筛选表格和 JSON 明细。检查和预演默认仅显示可操作项，执行后仅显示已操作和失败项。all 显示全部
+    #[arg(long,global=true,value_parser=["all","actionable","cross-seed","takeover","seeding","unindexed","mismatch","incomplete","unsupported_v2"])]
+    pub filter: Option<String>,
+    #[arg(short = 'n', long, global = true)]
     pub dry_run: bool,
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     pub yes: bool,
     #[arg(long,default_value="all",value_parser=["all","cross-seed","takeover"])]
     pub mode: String,
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub limit: Option<usize>,
     #[arg(long, global = true, value_delimiter = ',')]
     pub client: Vec<String>,
@@ -158,13 +185,35 @@ fn parse_hash(s: &str) -> Result<String, String> {
     }
 }
 impl SeedArgs {
+    pub fn repairing(&self) -> bool {
+        matches!(self.action, Some(SeedCmd::Repair))
+    }
     pub fn preview(&self) -> bool {
-        self.action.is_some() || self.dry_run
+        matches!(self.action, Some(SeedCmd::Check)) || self.dry_run
     }
     pub fn filter(&self) -> &str {
-        match &self.action {
-            Some(SeedCmd::Check { filter }) => filter,
-            None => "all",
-        }
+        self.filter.as_deref().unwrap_or(if self.preview() {
+            "actionable"
+        } else {
+            "performed"
+        })
     }
+}
+
+#[cfg(feature = "web")]
+pub const WEB_LISTEN: &str = "0.0.0.0:28732";
+
+#[cfg(feature = "web")]
+pub fn web_listen(
+    listen: Option<std::net::SocketAddr>,
+    port: Option<u16>,
+) -> anyhow::Result<std::net::SocketAddr> {
+    let mut addr = match listen {
+        Some(addr) => addr,
+        None => WEB_LISTEN.parse()?,
+    };
+    if let Some(p) = port {
+        addr.set_port(p);
+    }
+    Ok(addr)
 }

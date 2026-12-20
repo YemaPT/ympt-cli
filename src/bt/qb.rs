@@ -76,6 +76,19 @@ impl Bt<'_> {
                     name: strval(v, "name"),
                     dir: strval(v, "save_path"),
                     source: String::new(),
+                    progress_percent: v["progress"].as_f64().map(|x| x * 100.0),
+                    missing: matches!(
+                        state.as_str(),
+                        "pausedDL"
+                            | "stoppedDL"
+                            | "downloading"
+                            | "stalledDL"
+                            | "queuedDL"
+                            | "forcedDL"
+                    ) && v["progress"]
+                        .as_f64()
+                        .is_some_and(|n| (0.0..1.0).contains(&n))
+                        && num(v, "amount_left") > 0,
                     complete: v["progress"].as_f64() == Some(1.)
                         && v["amount_left"].as_u64() == Some(0)
                         && !state.is_empty()
@@ -120,6 +133,9 @@ impl Bt<'_> {
         )?;
         ensure!(torrent.hash == h, "导出种子 info_hash 不一致");
         Ok(torrent.pieces)
+    }
+    pub(super) fn qb_layout(&self, h: &str) -> Result<Files> {
+        files(&self.qb_get("files", "hash", h)?, "name", "size")
     }
     pub(super) fn qb_files(&self, h: &str) -> Result<Files> {
         let v = self.qb_get("files", "hash", h)?;
@@ -241,7 +257,7 @@ impl Bt<'_> {
             if rename {
                 self.align(h, &a.task.files)?
             }
-            self.qb_post("recheck", &[("hashes", h)])?;
+            self.recheck(h)?;
             if rename && !p.add_paused {
                 for _ in 0..20 {
                     sleep(Duration::from_millis(250));

@@ -70,6 +70,10 @@ docker pull ghcr.io/yemapt/ympt-cli:dev
 
 </details>
 
+## Web 管理台
+
+运行 `ympt web --open`，打开 `http://127.0.0.1:28732`，首次使用 `admin` / `adminadmin` 登录，可通过向导配置、测试下载器、预演并确认辅种。默认监听 `0.0.0.0:28732`（支持 `-p`、`--listen` 或 `YMPT_WEB_LISTEN`），请在可信网络中立即到「系统设置 → 管理账号」修改密码，切勿直接暴露到公网。运行 `ympt daemon` 会默认同时开启自动巡检和管理台（纯无头巡检请加 `--no-web`），已有配置可能立即执行。见 [Web 管理、NAS 与 Docker 部署](https://yemapt.github.io/ympt-cli/guide/web.html)。
+
 ## 第一次使用
 
 准备 YemaPT 个人中心的 API Auth Key、下载器登录信息和至少一个已完成的任务。首次使用时通过向导创建配置，已有配置请跳过第一条命令。
@@ -80,6 +84,8 @@ ympt config check
 ympt seed --dry-run
 ```
 
+检查和预演默认只列出可操作的任务，实际执行后只列出已操作和失败的任务。表格和 JSON 均可加 `--filter all` 查看全部明细。
+
 预演会更新本地缓存，不申请目标种子下载凭证，也不修改下载器。`cross-seed` 表示找到候选，`pending` 表示还要核对目标布局。
 
 确认账号、保存目录和[操作影响](https://yemapt.github.io/ympt-cli/concepts/safety.html)后，尝试一项跨站辅种。输入 `s` 逐项确认，`q` 退出。
@@ -89,6 +95,10 @@ ympt seed --mode cross-seed --limit 1
 ```
 
 **异号接管默认关闭。** 只操作有权管理的任务。守护进程不会等待人工确认，请先完成手动预演。
+
+## 辅种后进度不足 100%
+
+先用 `ympt seed repair --dry-run` 查找同一下载器中可用的外站原种。用 `ympt seed repair --limit 1` 交互确认一项。命令只移除未完成的本站任务并保留文件，向下载器提交外站原种校验请求后即结束。待原种校验和补下载完成后，需要重新辅种时再运行 `ympt seed`。详见[修复命令](https://yemapt.github.io/ympt-cli/reference/commands.html#修复未完成的辅种)。
 
 ## 使用手册
 

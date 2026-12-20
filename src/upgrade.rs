@@ -1,4 +1,8 @@
-use crate::{cli::UpgradeArgs, config::Upgrade, http, log};
+use crate::{
+    cli::UpgradeArgs,
+    config::{ProxyMode, Upgrade},
+    http, log,
+};
 use anyhow::{Context, Result, ensure};
 use semver::Version;
 use serde_json::{Value, json};
@@ -64,7 +68,7 @@ fn verify_manifest(key: &str, bytes: &[u8], signature: &str) -> Result<(String, 
     Ok((tag.to_owned(), sums.to_owned()))
 }
 
-pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
+pub fn run(cfg: &Upgrade, proxy_mode: ProxyMode, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
     let repo = &cfg.repo;
     ensure!(
         repo.split('/').count() == 2
@@ -83,11 +87,12 @@ pub fn run(cfg: &Upgrade, a: &UpgradeArgs, pid: &Path) -> Result<Value> {
         prefix.is_empty() || prefix.starts_with("https://"),
         "镜像必须使用 HTTPS"
     );
-    let mut builder = http::builder(Duration::from_secs(90));
-    if let Some(proxy) = &cfg.proxy {
-        builder = builder
-            .proxy(reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 upgrade.proxy"))?)
-    }
+    let builder = http::apply_proxy(
+        http::builder(Duration::from_secs(90)),
+        proxy_mode,
+        cfg.proxy.as_deref(),
+        "upgrade.proxy",
+    )?;
     let client = builder
         .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(5))
