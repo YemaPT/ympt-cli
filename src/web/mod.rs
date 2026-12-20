@@ -29,6 +29,7 @@ type Assets = HashMap<String, Bytes>;
 struct App {
     home: PathBuf,
     path: PathBuf,
+    listen: SocketAddr,
     origin: Option<String>,
     auth: auth::Auth,
     assets: Assets,
@@ -510,6 +511,34 @@ fn local_urls(listen: SocketAddr) -> Vec<(String, String)> {
     collect_accessible_urls(listen, endpoints)
 }
 
+fn available_origins(app: &App, request_origin: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push = |url: String, label: String| {
+        if !url.is_empty() && seen.insert(url.clone()) {
+            out.push(json!({"url": url, "label": label}));
+        }
+    };
+    push(request_origin.to_owned(), "当前访问".into());
+    if app.listen.ip().is_unspecified() {
+        for (url, iface) in local_urls(app.listen) {
+            push(url, iface);
+        }
+        let local: IpAddr = if app.listen.is_ipv6() {
+            Ipv6Addr::LOCALHOST.into()
+        } else {
+            Ipv4Addr::LOCALHOST.into()
+        };
+        push(format_http_url(local, app.listen.port()), "本机回环".into());
+    } else {
+        push(
+            format_http_url(app.listen.ip(), app.listen.port()),
+            "监听地址".into(),
+        );
+    }
+    out
+}
+
 fn browse(origin: &str) {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
@@ -571,6 +600,7 @@ pub fn serve(
     let state = Arc::new(App {
         home: home.into(),
         path: path.into(),
+        listen: addr,
         assets: load_assets()?,
         auth,
         origin: pinned,

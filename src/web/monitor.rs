@@ -231,6 +231,7 @@ pub(super) fn read(app: &App, route: &str, body: &Value, request_origin: &str) -
             "nextSeed": next_seed,
             "nextRepair": next_repair,
             "origin": request_origin,
+            "origins": super::available_origins(app, request_origin),
             "revision": rev
         }));
     }

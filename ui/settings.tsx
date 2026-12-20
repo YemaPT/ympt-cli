@@ -812,14 +812,27 @@ export function settings(name: string) {
       ["callback", "下载器事件回调"],
     ]
     const browserOrigin = (globalThis as any).location?.origin
-    const origin = (
+    const fallbackOrigin = (
       typeof m.state.origin === "string" && /^https?:\/\//.test(m.state.origin)
         ? m.state.origin
         : typeof browserOrigin === "string" && /^https?:\/\//.test(browserOrigin)
           ? browserOrigin
           : "http://127.0.0.1:28732"
     ).replace(/\/+$/, "")
-    const webhookUrl = origin + "/api/webhook"
+    const rawOrigins: { url: string; label: string }[] = Array.isArray(m.state.origins)
+      ? m.state.origins.filter(
+          (item: any) => typeof item?.url === "string" && /^https?:\/\//.test(item.url),
+        )
+      : []
+    const originOptions = rawOrigins.length
+      ? rawOrigins
+      : [{ url: fallbackOrigin, label: "当前访问" }]
+    const selectedOrigin = (
+      originOptions.some((o) => o.url === m.callbackOrigin)
+        ? m.callbackOrigin
+        : originOptions[0].url
+    ).replace(/\/+$/, "")
+    const webhookUrl = selectedOrigin + "/api/webhook"
     const cbClient = m.callbackClient || "qbittorrent"
     const cbExamples: Record<string, { label: string; guide: string; code: string }> = {
       qbittorrent: {
@@ -963,6 +976,36 @@ export function settings(name: string) {
                 <Text class="text-xs font-mono text-teal-700 dark:text-teal-400">
                   {webhookUrl}
                 </Text>
+                {originOptions.length > 1 ? (
+                  <View class="gap-1.5 pt-1">
+                    <Text class={muted}>{t("选择检测到的可用地址（下方示例同步更新）：")}</Text>
+                    <View class="flex-row flex-wrap gap-2">
+                      {originOptions.map((item) => {
+                        const active = item.url.replace(/\/+$/, "") === selectedOrigin
+                        return (
+                          <View
+                            role="button"
+                            accessibilityLabel={item.url}
+                            onPress={() => {
+                              m.callbackOrigin = item.url
+                              refresh()
+                            }}
+                            class={
+                              "px-3 py-1.5 rounded-lg border cursor-pointer " +
+                              (active
+                                ? "border-teal-700 bg-teal-700"
+                                : "border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800")
+                            }
+                          >
+                            <Text class={"text-xs font-mono " + (active ? "text-white" : ink)}>
+                              {item.url} ({t(item.label)})
+                            </Text>
+                          </View>
+                        )
+                      })}
+                    </View>
+                  </View>
+                ) : null}
                 <Text class={muted}>
                   {t(
                     "开启并保存后在 ympt daemon 模式下自动生效，默认无需令牌。支持 POST/GET ?info_hash=<哈希> 或 POST JSON {\"info_hash\":\"<哈希>\"}。",

@@ -257,6 +257,7 @@ class Web(unittest.TestCase):
             time.sleep(0.05)
         self.assertGreater(status["next"], 0)
         self.assertEqual(status["origin"], self.base)
+        self.assertTrue(any(o["url"] == self.base for o in status["origins"]), status)
         self.assertEqual(status["nextSeed"], status["next"])
         self.assertEqual(status["nextRepair"], 0)
         self.request(

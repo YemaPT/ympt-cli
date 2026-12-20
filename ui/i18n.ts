@@ -386,6 +386,11 @@ const EN: Record<string, string> = {
   "回调令牌（可选）": "Callback Token (Optional)",
   启用下载器事件回调: "Enable Downloader Webhook Callback",
   通用回调地址: "Webhook Endpoint",
+  当前访问: "Current",
+  本机回环: "Loopback",
+  监听地址: "Listen Addr",
+  "选择检测到的可用地址（下方示例同步更新）：":
+    "Pick a detected address (examples below update automatically):",
   复制地址: "Copy URL",
   已复制到剪贴板: "Copied to clipboard",
   "下载器完种后立刻推送 info_hash 给 ympt，秒级触发跨站辅种，无需等待定时巡检。":
