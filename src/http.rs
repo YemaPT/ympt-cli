@@ -734,6 +734,7 @@ mod tests {
 
     #[test]
     fn proxy_rules_respect_exceptions_cidrs_and_schemes() -> Result<()> {
+        assert!(ProxyRules::default().is_empty());
         let mut rules = ProxyRules {
             http: parse_proxy_url("127.0.0.1:1082", "http"),
             https: parse_proxy_url("127.0.0.1:1082", "http"),
@@ -741,6 +742,7 @@ mod tests {
             no_proxy: Vec::new(),
             exclude_simple_hostnames: true,
         };
+        assert!(!rules.is_empty());
         rules.add_loopback_bypass();
         rules.add_bypass_csv(
             "192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, *.local, .lan, 192.168.*, fc00::/7, fe80::/10, direct.example.org",
