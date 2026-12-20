@@ -107,7 +107,10 @@ async function test() {
     await see("定时修复 (repair)")
     await click("下载器事件回调")
     await see("通用回调地址")
-    await p.getByText("/api/webhook").first().waitFor({ timeout: 6500 })
+    await see(TEST_URL + "/api/webhook")
+    if ((await p.getByText("null/api/webhook").count()) !== 0) {
+      throw Error("webhook URL leaked null origin")
+    }
     await click("Transmission")
     await p.getByText("TR_TORRENT_HASH").first().waitFor({ timeout: 6500 })
     await click("消息通知")

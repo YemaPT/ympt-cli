@@ -811,7 +811,14 @@ export function settings(name: string) {
       ["repair", "定时修复"],
       ["callback", "下载器事件回调"],
     ]
-    const origin = (globalThis as any).location?.origin || "http://127.0.0.1:28732"
+    const browserOrigin = (globalThis as any).location?.origin
+    const origin = (
+      typeof m.state.origin === "string" && /^https?:\/\//.test(m.state.origin)
+        ? m.state.origin
+        : typeof browserOrigin === "string" && /^https?:\/\//.test(browserOrigin)
+          ? browserOrigin
+          : "http://127.0.0.1:28732"
+    ).replace(/\/+$/, "")
     const webhookUrl = origin + "/api/webhook"
     const cbClient = m.callbackClient || "qbittorrent"
     const cbExamples: Record<string, { label: string; guide: string; code: string }> = {

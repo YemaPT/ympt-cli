@@ -247,6 +247,17 @@ async fn handle(
         };
     };
     let route = format!("{} {}", req.method(), endpoint);
+    let request_origin = if let Some(pinned) = &app.origin {
+        pinned.clone()
+    } else {
+        let scheme = headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.split(',').next().unwrap_or("").trim())
+            .filter(|s| matches!(*s, "http" | "https"))
+            .unwrap_or("http");
+        format!("{scheme}://{host}")
+    };
     let key = headers
         .get("authorization")
         .and_then(|v| v.to_str().ok())
@@ -325,7 +336,9 @@ async fn handle(
                 .auth
                 .update_system(&app.home, body)
                 .map(|v| Json(v).into_response()),
-            _ => app.run(&route, body).map(|v| Json(v).into_response()),
+            _ => app
+                .run(&route, body, &request_origin)
+                .map(|v| Json(v).into_response()),
         }
     })
     .await;
@@ -349,7 +362,7 @@ impl App {
             .as_deref()
             .is_some_and(|o| o.starts_with("https://"))
     }
-    fn run(self: &Arc<Self>, route: &str, body: Value) -> Result<Value> {
+    fn run(self: &Arc<Self>, route: &str, body: Value, request_origin: &str) -> Result<Value> {
         match route {
             "GET config" => settings::view(self),
             "POST config/validate"
@@ -361,7 +374,7 @@ impl App {
             "GET jobs" => jobs::current(self),
             "POST jobs" => jobs::start(self, body),
             "POST daemon/run" | "GET status" | "GET logs" | "GET history" | "GET cache"
-            | "POST cache/clear" => monitor::read(self, route, &body),
+            | "POST cache/clear" => monitor::read(self, route, &body, request_origin),
             _ => anyhow::bail!("未知接口或请求方法"),
         }
     }

@@ -256,6 +256,7 @@ class Web(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertGreater(status["next"], 0)
+        self.assertEqual(status["origin"], self.base)
         self.assertEqual(status["nextSeed"], status["next"])
         self.assertEqual(status["nextRepair"], 0)
         self.request(

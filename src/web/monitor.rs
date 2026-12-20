@@ -178,7 +178,7 @@ pub fn schedule(
         _ => (false, false),
     }
 }
-pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
+pub(super) fn read(app: &App, route: &str, body: &Value, request_origin: &str) -> Result<Value> {
     let src = settings::read(&app.path)?;
     if matches!(route, "GET status" | "POST daemon/run") {
         let loaded = LOADED.lock().map_err(|_| anyhow::anyhow!("调度状态异常"))?;
@@ -230,6 +230,7 @@ pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
             "next": next,
             "nextSeed": next_seed,
             "nextRepair": next_repair,
+            "origin": request_origin,
             "revision": rev
         }));
     }
