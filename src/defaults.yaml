@@ -1,3 +1,5 @@
+network:
+  proxy_mode: system
 yemapt:
   host: https://www.yemapt.org
   tracker_domains: []

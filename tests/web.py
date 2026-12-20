@@ -645,6 +645,19 @@ class Web(unittest.TestCase):
             self.request("login", {"username": "admin", "password": "wrong"}, status=401)
         self.request("login", {"username": "admin", "password": "wrong"}, status=429)
 
+    def test_network_proxy_mode_config_api(self):
+        self.cfg["yemapt"]["auth_key"] = it.SECRET
+        self.write()
+        self.launch()
+        cfg = self.request("config")
+        self.assertEqual(cfg["defaults"]["network"]["proxy_mode"], "system")
+        cfg["raw"]["network"] = {"proxy_mode": "direct"}
+        cfg["raw"]["yemapt"]["proxy"] = "direct"
+        cfg["confirm"] = True
+        saved = self.request("config", cfg, "PATCH")
+        self.assertEqual(saved["raw"]["network"]["proxy_mode"], "direct")
+        self.assertEqual(saved["raw"]["yemapt"]["proxy"], {"$keep": True, "$mask": "direct"})
+
 
 if __name__ == "__main__":
     unittest.main()

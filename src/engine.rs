@@ -26,7 +26,7 @@ pub struct Sessions<'a> {
 }
 impl<'a> Sessions<'a> {
     pub fn open(c: &'a Config, ids: &[String], strict: bool) -> Result<Self> {
-        let api = Api::new(&c.yemapt)?;
+        let api = Api::new(&c.yemapt, c.network.proxy_mode)?;
         let mut clients = vec![];
         let mut missing = 0;
         for client in c
@@ -34,12 +34,14 @@ impl<'a> Sessions<'a> {
             .iter()
             .filter(|c| c.enabled && (ids.is_empty() || ids.contains(&c.id)))
         {
-            match Bt::connect(client, &c.yemapt.tracker_domains).with_context(|| {
-                ConfigError::field(
-                    format!("clients[{}].password", client.id),
-                    "登录失败，请检查 url、username、password",
-                )
-            }) {
+            match Bt::connect(client, &c.yemapt.tracker_domains, c.network.proxy_mode).with_context(
+                || {
+                    ConfigError::field(
+                        format!("clients[{}].password", client.id),
+                        "登录失败，请检查 url、username、password",
+                    )
+                },
+            ) {
                 Ok(b) => clients.push(b),
                 Err(e) if strict => return Err(e),
                 Err(e) => {

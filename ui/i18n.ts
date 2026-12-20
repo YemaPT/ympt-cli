@@ -296,6 +296,12 @@ const EN: Record<string, string> = {
   超时: "Timeout",
   重试次数: "Max Retries",
   重试间隔: "Retry Backoff",
+  默认网络代理: "Default Network Proxy",
+  系统代理: "System Proxy",
+  直连: "Direct",
+  "留空跟随默认，填 direct 直连，或代理 URL": "Blank = default, direct = no proxy, or proxy URL",
+  "默认跟随系统代理并自动绕过本机与例外地址，可切换为全部直连；各模块仍可单独覆盖。":
+    "Uses system proxy by default (bypassing loopback and system exceptions). Switch to Direct to bypass proxies globally; individual services can still override.",
   代理: "Proxy",
   "唯一 ID": "Unique ID",
   显示名称: "Display Name",

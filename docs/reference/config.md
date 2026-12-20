@@ -16,6 +16,7 @@ ympt config check --offline
 
 | 路径 | 默认或示例 | 如何调整 |
 | --- | --- | --- |
+| `network.proxy_mode` | `system` | 默认跟随系统代理（自动绕过本机及系统例外地址）；设为 `direct` 可全局直连。`yemapt.proxy`、`clients[].proxy`、`daemon.notify_proxy`、`upgrade.proxy` 也可单独填 `direct`、`system` 或代理 URL |
 | `yemapt.auth_key` / `auth_key_file` | 个人 API 密钥或文件 | 选一种方式。密钥文件只允许运行用户读取 |
 | `yemapt.expected_user_id` | 本人数字 ID | 防止切换到意外账号 |
 | `yemapt.tracker_domains` | 空列表 | 只增加可信的精确主机名 |

@@ -1030,6 +1030,67 @@ class TestCLI(unittest.TestCase):
         self.write()
         self.cli("config", code=2)
 
+    def test_network_proxy_mode_and_direct_override(self):
+        # Default network.proxy_mode is system and respects HTTP_PROXY.
+        self.assertEqual(
+            self.cli("config")["effective"]["network"]["proxy_mode"], "system"
+        )
+        # Route an unresolvable host through HTTP_PROXY=self.url to prove system proxy works.
+        self.cfg["yemapt"]["host"] = "http://yemapt-proxy-check.invalid"
+        self.write()
+        proxy_env = {
+            **self.env,
+            "HTTP_PROXY": self.url,
+            "http_proxy": self.url,
+            "NO_PROXY": "",
+            "no_proxy": "",
+        }
+        r = subprocess.run(
+            [str(BIN), "--json", "-c", str(self.path), "config", "check"],
+            env=proxy_env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        # With a broken HTTP_PROXY, network.proxy_mode=direct connects directly and succeeds.
+        self.cfg["yemapt"]["host"] = self.url
+        self.cfg["network"] = {"proxy_mode": "direct"}
+        self.write()
+        dead_proxy_env = {
+            **self.env,
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "http_proxy": "http://127.0.0.1:1",
+            "NO_PROXY": "",
+            "no_proxy": "",
+        }
+        r = subprocess.run(
+            [str(BIN), "--json", "-c", str(self.path), "config", "check"],
+            env=dead_proxy_env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        # Per-component direct overrides work even when global proxy_mode is system.
+        self.cfg["network"] = {"proxy_mode": "system"}
+        self.cfg["yemapt"]["proxy"] = "direct"
+        self.cfg["clients"][0]["proxy"] = "direct"
+        self.write()
+        eff = self.cli("config")["effective"]
+        self.assertEqual(eff["yemapt"]["proxy"], "direct")
+        self.assertEqual(eff["clients"][0]["proxy"], "direct")
+        r = subprocess.run(
+            [str(BIN), "--json", "-c", str(self.path), "config", "check"],
+            env=dead_proxy_env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_bad_config_field_and_help(self):
         self.cfg["daemon"] = {"notify_on": "unknown"}
         self.write()

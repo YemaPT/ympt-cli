@@ -158,9 +158,24 @@ impl<'de> Deserialize<'de> for Minutes {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    #[default]
+    System,
+    Direct,
+}
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Network {
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub network: Network,
     pub yemapt: Site,
     pub clients: Vec<Client>,
     pub seed: Seed,
@@ -305,6 +320,8 @@ pub struct Client {
     pub password: String,
     pub tls_skip_verify: bool,
     pub timeout: Time,
+    #[serde(default)]
+    pub proxy: Option<String>,
     pub headers: BTreeMap<String, String>,
     pub data_path_mappings: Vec<Mapping>,
     pub torrent_source: Source,
@@ -555,10 +572,29 @@ fn overrides(v: &mut Value) -> Result<()> {
     }
     Ok(())
 }
+pub fn is_proxy_keyword(proxy: &str) -> bool {
+    let p = proxy.trim();
+    p.eq_ignore_ascii_case("direct")
+        || p.eq_ignore_ascii_case("none")
+        || p.eq_ignore_ascii_case("system")
+}
+pub fn validate_proxy(proxy: &str, label: &str) -> Result<()> {
+    let p = proxy.trim();
+    if is_proxy_keyword(p) {
+        return Ok(());
+    }
+    reqwest::Proxy::all(p).map_err(|_| anyhow::anyhow!("检查 {label}"))?;
+    Ok(())
+}
 pub fn mask(v: &mut Value) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
+                if matches!(k.as_str(), "proxy" | "notify_proxy")
+                    && x.as_str().is_some_and(is_proxy_keyword)
+                {
+                    continue;
+                }
                 if matches!(
                     k.as_str(),
                     "auth_key"
@@ -706,7 +742,7 @@ impl Config {
             })
         })?;
         if let Some(proxy) = &cfg.upgrade.proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 upgrade.proxy"))?;
+            validate_proxy(proxy, "upgrade.proxy")?;
         }
         if let Some(key) = &cfg.upgrade.public_key {
             minisign_verify::PublicKey::from_base64(key).context("检查 upgrade.public_key")?;
@@ -750,7 +786,7 @@ impl Config {
             );
         }
         if let Some(proxy) = &cfg.daemon.notify_proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 daemon.notify_proxy"))?;
+            validate_proxy(proxy, "daemon.notify_proxy")?;
         }
         if let Some(webhook) = &cfg.daemon.webhook {
             ensure!(
@@ -782,7 +818,7 @@ impl Config {
             "检查 yemapt.timeout、rate_limit_rps、download_concurrency (1..64)、max_retries (0..16)"
         );
         if let Some(proxy) = &s.proxy {
-            reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 yemapt.proxy"))?;
+            validate_proxy(proxy, "yemapt.proxy")?;
         }
         let mut ids = HashSet::new();
         for c in &cfg.clients {
@@ -797,6 +833,9 @@ impl Config {
                 "clients[{}].url 无效",
                 c.id
             );
+            if let Some(proxy) = &c.proxy {
+                validate_proxy(proxy, &format!("clients[{}].proxy", c.id))?;
+            }
             for (key, value) in &c.headers {
                 reqwest::header::HeaderName::from_bytes(key.as_bytes())
                     .context("自定义 headers 名称无效")?;

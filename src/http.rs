@@ -1,4 +1,8 @@
-use crate::{config::Site, domain::Torrent, log};
+use crate::{
+    config::{ProxyMode, Site},
+    domain::Torrent,
+    log,
+};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{
     StatusCode, Url,
@@ -38,6 +42,380 @@ pub fn builder(timeout: Duration) -> ClientBuilder {
         .connect_timeout(timeout.min(Duration::from_secs(10)))
         .timeout(timeout)
         .redirect(reqwest::redirect::Policy::none())
+}
+pub fn apply_proxy(
+    b: ClientBuilder,
+    mode: ProxyMode,
+    override_proxy: Option<&str>,
+    label: &str,
+) -> Result<ClientBuilder> {
+    let custom = override_proxy.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(proxy) = custom {
+        if proxy.eq_ignore_ascii_case("direct") || proxy.eq_ignore_ascii_case("none") {
+            return Ok(b.no_proxy());
+        }
+        if proxy.eq_ignore_ascii_case("system") {
+            return Ok(apply_system_proxy(b));
+        }
+        return Ok(
+            b.proxy(reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 {label}"))?)
+        );
+    }
+    Ok(match mode {
+        ProxyMode::Direct => b.no_proxy(),
+        ProxyMode::System => apply_system_proxy(b),
+    })
+}
+#[cfg(not(target_os = "macos"))]
+fn apply_system_proxy(b: ClientBuilder) -> ClientBuilder {
+    // reqwest with `system-proxy` reads env vars on all OSes and Windows registry settings.
+    b
+}
+#[cfg(target_os = "macos")]
+fn apply_system_proxy(b: ClientBuilder) -> ClientBuilder {
+    let rules = ProxyRules::from_env_and_macos();
+    if rules.is_empty() {
+        b.no_proxy()
+    } else {
+        b.proxy(reqwest::Proxy::custom(move |url| rules.resolve(url)))
+    }
+}
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BypassRule {
+    Any,
+    Ip(std::net::IpAddr),
+    CidrV4(u32, u32),
+    CidrV6(u128, u128),
+    Domain(String),
+}
+#[cfg(any(target_os = "macos", test))]
+impl BypassRule {
+    fn parse(raw: &str) -> Option<Self> {
+        let mut s = raw.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if s == "*" {
+            return Some(Self::Any);
+        }
+        if let Some((ip_str, prefix_str)) = s.split_once('/') {
+            let ip_clean = ip_str.trim_matches(['[', ']']);
+            if let Ok(ip) = ip_clean.parse::<std::net::IpAddr>()
+                && let Ok(prefix) = prefix_str.trim().parse::<u32>()
+            {
+                return match ip {
+                    std::net::IpAddr::V4(v4) if prefix <= 32 => {
+                        let mask = if prefix == 0 {
+                            0
+                        } else {
+                            !0u32 << (32 - prefix)
+                        };
+                        Some(Self::CidrV4(u32::from(v4) & mask, mask))
+                    }
+                    std::net::IpAddr::V6(v6) if prefix <= 128 => {
+                        let mask = if prefix == 0 {
+                            0
+                        } else {
+                            !0u128 << (128 - prefix)
+                        };
+                        Some(Self::CidrV6(u128::from(v6) & mask, mask))
+                    }
+                    _ => None,
+                };
+            }
+        }
+        if let Some(cidr) = parse_ipv4_wildcard(s) {
+            return Some(cidr);
+        }
+        if let Some(inner) = s.strip_prefix('[')
+            && let Some((host, _)) = inner.split_once(']')
+        {
+            s = host;
+        } else if s.matches(':').count() == 1
+            && let Some((host, port)) = s.rsplit_once(':')
+            && port.chars().all(|c| c.is_ascii_digit())
+        {
+            s = host;
+        }
+        if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+            return Some(Self::Ip(ip));
+        }
+        let domain = s
+            .trim_start_matches("*.")
+            .trim_start_matches('.')
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        if domain.is_empty() {
+            None
+        } else {
+            Some(Self::Domain(domain))
+        }
+    }
+    fn matches(&self, url: &Url) -> bool {
+        let Some(raw) = url.host_str() else {
+            return false;
+        };
+        let stripped = raw.trim_matches(['[', ']']);
+        if let Ok(ip) = stripped.parse::<std::net::IpAddr>() {
+            return match (self, ip) {
+                (Self::Any, _) => true,
+                (Self::Ip(a), b) => *a == b,
+                (Self::CidrV4(net, mask), std::net::IpAddr::V4(b)) => {
+                    (u32::from(b) & *mask) == *net
+                }
+                (Self::CidrV6(net, mask), std::net::IpAddr::V6(b)) => {
+                    (u128::from(b) & *mask) == *net
+                }
+                _ => false,
+            };
+        }
+        match self {
+            Self::Any => true,
+            Self::Domain(d) => {
+                let h = stripped.trim_end_matches('.').to_ascii_lowercase();
+                h == *d
+                    || (h.len() > d.len()
+                        && h.ends_with(d)
+                        && h.as_bytes()[h.len() - d.len() - 1] == b'.')
+            }
+            _ => false,
+        }
+    }
+}
+#[cfg(any(target_os = "macos", test))]
+fn parse_ipv4_wildcard(value: &str) -> Option<BypassRule> {
+    let parts: Vec<&str> = value.split('.').collect();
+    let wildcard = parts.iter().position(|p| *p == "*")?;
+    if wildcard == 0 || wildcard > 3 || parts[wildcard..].iter().any(|p| *p != "*") {
+        return None;
+    }
+    let mut octets = [0u8; 4];
+    for (i, part) in parts[..wildcard].iter().enumerate() {
+        octets[i] = part.parse().ok()?;
+    }
+    let prefix = (wildcard as u32) * 8;
+    let mask = !0u32 << (32 - prefix);
+    let ip = u32::from(std::net::Ipv4Addr::from(octets));
+    Some(BypassRule::CidrV4(ip & mask, mask))
+}
+#[cfg(any(target_os = "macos", test))]
+fn parse_proxy_url(raw: &str, default_scheme: &str) -> Option<Url> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        Url::parse(trimmed).ok()
+    } else {
+        Url::parse(&format!("{default_scheme}://{trimmed}")).ok()
+    }
+}
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ProxyRules {
+    http: Option<Url>,
+    https: Option<Url>,
+    all: Option<Url>,
+    no_proxy: Vec<BypassRule>,
+    exclude_simple_hostnames: bool,
+}
+#[cfg(any(target_os = "macos", test))]
+impl ProxyRules {
+    fn is_empty(&self) -> bool {
+        self.http.is_none() && self.https.is_none() && self.all.is_none()
+    }
+    fn add_bypass(&mut self, entry: &str) {
+        if let Some(rule) = BypassRule::parse(entry) {
+            self.no_proxy.push(rule);
+        }
+    }
+    fn add_bypass_csv(&mut self, csv: &str) {
+        for entry in csv.split([',', ';']) {
+            self.add_bypass(entry);
+        }
+    }
+    fn add_loopback_bypass(&mut self) {
+        for entry in ["localhost", "127.0.0.0/8", "::1"] {
+            self.add_bypass(entry);
+        }
+    }
+    fn resolve(&self, url: &Url) -> Option<Url> {
+        if self.exclude_simple_hostnames
+            && let Some(raw) = url.host_str()
+        {
+            let stripped = raw.trim_matches(['[', ']']);
+            if stripped.parse::<std::net::IpAddr>().is_err()
+                && !stripped.trim_end_matches('.').contains('.')
+            {
+                return None;
+            }
+        }
+        if self.no_proxy.iter().any(|r| r.matches(url)) {
+            return None;
+        }
+        match url.scheme() {
+            "http" => self.http.clone().or_else(|| self.all.clone()),
+            "https" => self.https.clone().or_else(|| self.all.clone()),
+            _ => None,
+        }
+    }
+    #[cfg(target_os = "macos")]
+    fn from_env_and_macos() -> Self {
+        if std::env::var_os("REQUEST_METHOD").is_some() {
+            return Self::default();
+        }
+        let get_env = |names: &[&str]| -> Option<String> {
+            names
+                .iter()
+                .find_map(|n| std::env::var(n).ok().filter(|v| !v.trim().is_empty()))
+        };
+        let mut rules = Self {
+            http: get_env(&["HTTP_PROXY", "http_proxy"]).and_then(|v| parse_proxy_url(&v, "http")),
+            https: get_env(&["HTTPS_PROXY", "https_proxy"])
+                .and_then(|v| parse_proxy_url(&v, "http")),
+            all: get_env(&["ALL_PROXY", "all_proxy"]).and_then(|v| parse_proxy_url(&v, "http")),
+            no_proxy: Vec::new(),
+            exclude_simple_hostnames: false,
+        };
+        if let Some(no) = get_env(&["NO_PROXY", "no_proxy"]) {
+            rules.add_bypass_csv(&no);
+        }
+        macos_proxy::merge(&mut rules);
+        rules
+    }
+}
+#[cfg(target_os = "macos")]
+mod macos_proxy {
+    use super::{ProxyRules, parse_proxy_url};
+    use system_configuration::{
+        core_foundation::{
+            array::CFArray,
+            base::{CFType, TCFType},
+            dictionary::CFDictionary,
+            number::CFNumber,
+            string::{CFString, CFStringRef},
+        },
+        dynamic_store::SCDynamicStoreBuilder,
+        sys::schema_definitions::{
+            kSCPropNetProxiesExceptionsList, kSCPropNetProxiesExcludeSimpleHostnames,
+            kSCPropNetProxiesHTTPEnable, kSCPropNetProxiesHTTPPort, kSCPropNetProxiesHTTPProxy,
+            kSCPropNetProxiesHTTPSEnable, kSCPropNetProxiesHTTPSPort, kSCPropNetProxiesHTTPSProxy,
+            kSCPropNetProxiesSOCKSEnable, kSCPropNetProxiesSOCKSPort, kSCPropNetProxiesSOCKSProxy,
+        },
+    };
+    fn read_endpoint(
+        map: &CFDictionary<CFString, CFType>,
+        enable_key: CFStringRef,
+        host_key: CFStringRef,
+        port_key: CFStringRef,
+        scheme: &str,
+    ) -> Option<reqwest::Url> {
+        let enabled = map
+            .find(enable_key)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|v| v.to_i32())
+            .unwrap_or(0)
+            == 1;
+        if !enabled {
+            return None;
+        }
+        let host = map
+            .find(host_key)
+            .and_then(|v| v.downcast::<CFString>())
+            .map(|s| s.to_string())?;
+        let host = host.trim();
+        if host.is_empty() {
+            return None;
+        }
+        let port = map
+            .find(port_key)
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|v| v.to_i32())
+            .filter(|&p| p > 0);
+        let formatted_host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_owned()
+        };
+        let endpoint = match port {
+            Some(p) => format!("{formatted_host}:{p}"),
+            None => formatted_host,
+        };
+        parse_proxy_url(&endpoint, scheme)
+    }
+    pub(super) fn merge(rules: &mut ProxyRules) {
+        let Some(store) = SCDynamicStoreBuilder::new("ympt").build() else {
+            return;
+        };
+        let Some(map) = store.get_proxies() else {
+            return;
+        };
+        let mut used_macos = false;
+        if rules.http.is_none()
+            && let Some(u) = read_endpoint(
+                &map,
+                unsafe { kSCPropNetProxiesHTTPEnable },
+                unsafe { kSCPropNetProxiesHTTPProxy },
+                unsafe { kSCPropNetProxiesHTTPPort },
+                "http",
+            )
+        {
+            rules.http = Some(u);
+            used_macos = true;
+        }
+        if rules.https.is_none()
+            && let Some(u) = read_endpoint(
+                &map,
+                unsafe { kSCPropNetProxiesHTTPSEnable },
+                unsafe { kSCPropNetProxiesHTTPSProxy },
+                unsafe { kSCPropNetProxiesHTTPSPort },
+                "http",
+            )
+        {
+            rules.https = Some(u);
+            used_macos = true;
+        }
+        if rules.all.is_none()
+            && let Some(u) = read_endpoint(
+                &map,
+                unsafe { kSCPropNetProxiesSOCKSEnable },
+                unsafe { kSCPropNetProxiesSOCKSProxy },
+                unsafe { kSCPropNetProxiesSOCKSPort },
+                "socks5h",
+            )
+        {
+            rules.all = Some(u);
+            used_macos = true;
+        }
+        if !used_macos {
+            return;
+        }
+        rules.add_loopback_bypass();
+        if map
+            .find(unsafe { kSCPropNetProxiesExcludeSimpleHostnames })
+            .and_then(|v| v.downcast::<CFNumber>())
+            .and_then(|v| v.to_i32())
+            .unwrap_or(0)
+            == 1
+        {
+            rules.exclude_simple_hostnames = true;
+        }
+        if let Some(arr) = map
+            .find(unsafe { kSCPropNetProxiesExceptionsList })
+            .and_then(|v| v.downcast::<CFArray>())
+        {
+            for item in arr.iter() {
+                if item.is_null() {
+                    continue;
+                }
+                let val = unsafe { CFType::wrap_under_get_rule(*item) };
+                if let Some(s) = val.downcast::<CFString>() {
+                    rules.add_bypass(&s.to_string());
+                }
+            }
+        }
+    }
 }
 pub fn bounded(reader: impl Read) -> Result<Vec<u8>> {
     let mut b = Vec::new();
@@ -203,13 +581,13 @@ pub struct Api<'a> {
     next: Mutex<Instant>,
 }
 impl<'a> Api<'a> {
-    pub fn new(s: &'a Site) -> Result<Self> {
-        let mut b = builder(s.timeout.duration());
-        if let Some(proxy) = &s.proxy {
-            b = b.proxy(
-                reqwest::Proxy::all(proxy).map_err(|_| anyhow::anyhow!("检查 yemapt.proxy"))?,
-            )
-        }
+    pub fn new(s: &'a Site, mode: ProxyMode) -> Result<Self> {
+        let mut b = apply_proxy(
+            builder(s.timeout.duration()),
+            mode,
+            s.proxy.as_deref(),
+            "yemapt.proxy",
+        )?;
         if let Some(ua) = &s.user_agent {
             b = b.user_agent(ua)
         }
@@ -347,4 +725,117 @@ impl<'a> Api<'a> {
 }
 pub fn number(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| v.as_str()?.parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::validate_proxy;
+
+    #[test]
+    fn proxy_rules_respect_exceptions_cidrs_and_schemes() -> Result<()> {
+        let mut rules = ProxyRules {
+            http: parse_proxy_url("127.0.0.1:1082", "http"),
+            https: parse_proxy_url("127.0.0.1:1082", "http"),
+            all: parse_proxy_url("127.0.0.1:1080", "socks5h"),
+            no_proxy: Vec::new(),
+            exclude_simple_hostnames: true,
+        };
+        rules.add_loopback_bypass();
+        rules.add_bypass_csv(
+            "192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, *.local, .lan, 192.168.*, fc00::/7, fe80::/10, direct.example.org",
+        );
+
+        // External sites go through the configured HTTP/HTTPS proxy.
+        assert_eq!(
+            rules.resolve(&Url::parse("https://www.yemapt.org/openApi")?),
+            parse_proxy_url("http://127.0.0.1:1082", "http")
+        );
+        assert_eq!(
+            rules.resolve(&Url::parse("http://example.org/test")?),
+            parse_proxy_url("http://127.0.0.1:1082", "http")
+        );
+
+        // Loopback, LAN CIDRs, wildcards, simple hostnames, and matching domains bypass the proxy.
+        for direct_url in [
+            "http://127.0.0.1:8080/api/v2",
+            "http://localhost:8080/api/v2",
+            "http://[::1]:8080/api/v2",
+            "http://192.168.1.50:8080",
+            "http://10.0.0.8:9091",
+            "http://172.16.5.2:8112",
+            "http://[fe80::1]:8080",
+            "http://[fd00::1]:8080",
+            "http://nas.local:8080",
+            "http://box.lan:8080",
+            "http://qb:8080",
+            "https://sub.direct.example.org/",
+            "https://direct.example.org/",
+        ] {
+            assert_eq!(
+                rules.resolve(&Url::parse(direct_url)?),
+                None,
+                "expected direct for {direct_url}"
+            );
+        }
+
+        // Domain suffix matching does not match partial label prefixes.
+        assert!(
+            rules
+                .resolve(&Url::parse("https://notdirect.example.org/")?)
+                .is_some()
+        );
+
+        // SOCKS5 fallback applies when HTTP/HTTPS are unset.
+        let socks_only = ProxyRules {
+            all: parse_proxy_url("127.0.0.1:1080", "socks5h"),
+            ..ProxyRules::default()
+        };
+        assert_eq!(
+            socks_only.resolve(&Url::parse("https://www.yemapt.org")?),
+            parse_proxy_url("socks5h://127.0.0.1:1080", "socks5h")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn proxy_validation_and_keywords() -> Result<()> {
+        for kw in ["direct", "DIRECT", "none", "system", "  Direct  "] {
+            validate_proxy(kw, "test")?;
+        }
+        validate_proxy("http://127.0.0.1:7890", "test")?;
+        validate_proxy("socks5h://127.0.0.1:1080", "test")?;
+        assert!(validate_proxy("http://[invalid", "test").is_err());
+
+        // apply_proxy builds cleanly in direct, system, and custom URL modes.
+        let _ = apply_proxy(
+            builder(Duration::from_secs(1)),
+            ProxyMode::Direct,
+            None,
+            "test",
+        )?
+        .build()?;
+        let _ = apply_proxy(
+            builder(Duration::from_secs(1)),
+            ProxyMode::System,
+            Some("direct"),
+            "test",
+        )?
+        .build()?;
+        let _ = apply_proxy(
+            builder(Duration::from_secs(1)),
+            ProxyMode::Direct,
+            Some("system"),
+            "test",
+        )?
+        .build()?;
+        let _ = apply_proxy(
+            builder(Duration::from_secs(1)),
+            ProxyMode::System,
+            Some("http://127.0.0.1:7890"),
+            "test",
+        )?
+        .build()?;
+        Ok(())
+    }
 }

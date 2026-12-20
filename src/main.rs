@@ -625,9 +625,12 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
             }
             db.stats()?
         }
-        Command::Upgrade(args) => {
-            upgrade::run(&c.upgrade, args, &resolve(&home, &c.daemon.pid_file))?
-        }
+        Command::Upgrade(args) => upgrade::run(
+            &c.upgrade,
+            c.network.proxy_mode,
+            args,
+            &resolve(&home, &c.daemon.pid_file),
+        )?,
         _ => return Ok(()),
     };
     print_value(cli, &value)?;

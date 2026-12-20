@@ -95,6 +95,11 @@ fn redact(v: &mut Value) {
                             && !s.contains("${")
                         {
                             *x = json!({"$keep": true, "$mask": mask_prefix(s)});
+                        } else if matches!(k.as_str(), "proxy" | "notify_proxy")
+                            && let Some(s) = x.as_str()
+                            && config::is_proxy_keyword(s)
+                        {
+                            *x = json!({"$keep": true, "$mask": s.trim().to_ascii_lowercase()});
                         } else {
                             *x = json!({"$keep": true});
                         }
@@ -289,7 +294,7 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
         }
         "POST account" => {
             ensure!(!cfg.yemapt.auth_key.is_empty(), "请填写 API Auth Key");
-            let (user_id, username) = http::Api::new(&cfg.yemapt)?
+            let (user_id, username) = http::Api::new(&cfg.yemapt, cfg.network.proxy_mode)?
                 .profile()
                 .context("账号验证失败，请核对密钥与站点")?;
             return Ok(json!({"user_id": user_id, "username": username}));

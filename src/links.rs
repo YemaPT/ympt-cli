@@ -47,9 +47,10 @@ pub fn audit(config: &crate::config::Config) -> Result<serde_json::Value> {
     }
     ensure!(!roots.is_empty(), "没有启用 link_dir 的下载器");
     for c in config.clients.iter().filter(|c| c.enabled) {
-        let tasks = crate::bt::Bt::connect(c, &config.yemapt.tracker_domains)
-            .and_then(|bt| bt.list(&[]))
-            .with_context(|| format!("无法完整读取 {}，终止盘点", c.id))?;
+        let tasks =
+            crate::bt::Bt::connect(c, &config.yemapt.tracker_domains, config.network.proxy_mode)
+                .and_then(|bt| bt.list(&[]))
+                .with_context(|| format!("无法完整读取 {}，终止盘点", c.id))?;
         active.extend(tasks.into_iter().map(|t| t.hash));
     }
     let mut candidates = BTreeSet::new();

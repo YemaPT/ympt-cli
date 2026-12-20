@@ -41,6 +41,7 @@ const labels: Data = {
   timeout: "超时",
   max_retries: "重试次数",
   retry_backoff: "重试间隔",
+  proxy_mode: "默认网络代理",
   proxy: "代理",
   user_agent: "User-Agent",
   id: "唯一 ID",
@@ -144,6 +145,7 @@ const options: Data = {
   level: "error warn info debug trace",
   format: "pretty json",
   channel: "stable dev",
+  proxy_mode: "system direct",
 }
 const titles = {
   qbittorrent: "qBittorrent",
@@ -167,6 +169,8 @@ const titles = {
   wechat: "企业微信",
   feishu: "飞书",
   dingtalk: "钉钉",
+  system: "系统代理",
+  direct: "直连",
 }
 const secret = new Set(
   "auth_key password headers proxy webhook chat_id token notify_proxy mirror".split(" "),
@@ -180,9 +184,12 @@ const extra: Data = {
   expected_user_id: 0,
   remove_at_ratio: false,
   channel: "stable",
+  proxy_mode: "system",
 }
 const hints: Data = {
   auth_key: "只填密钥，不带 Bearer",
+  proxy: "留空跟随默认，填 direct 直连，或代理 URL",
+  notify_proxy: "留空跟随默认，填 direct 直连，或代理 URL",
   upload_limit: "0 或 10MiB/s",
   max_add_per_run: "0 表示不限",
   link_dir: "下载器可见的绝对路径",
@@ -588,7 +595,7 @@ export function downloader(wizard = false) {
             base,
             "type id name enabled url" + (c.type === "deluge" ? "" : " username") + " password",
           )}
-          {fold("高级连接设置", () => fields(base, "timeout tls_skip_verify headers"))}
+          {fold("高级连接设置", () => fields(base, "timeout tls_skip_verify proxy headers"))}
           {heading("种子元数据")}
           {field(base + ".torrent_source.mode")}
           {mode !== "api" ? (
@@ -893,6 +900,10 @@ export function settings(name: string) {
       ) : (
         <View class={panel}>
           {heading("更多配置", "密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
+          {field("network.proxy_mode")}
+          <Text class={muted}>
+            {t("默认跟随系统代理并自动绕过本机与例外地址，可切换为全部直连；各模块仍可单独覆盖。")}
+          </Text>
           {fields("logging", "level format file_enabled max_files")}
           {fold("更新偏好", () => fields("upgrade", "channel allow_prerelease proxy mirror"))}
           {m.cfg.backup
