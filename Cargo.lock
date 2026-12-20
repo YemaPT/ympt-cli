@@ -3317,6 +3317,7 @@ dependencies = [
  "jiff",
  "minisign-verify",
  "reqwest",
+ "ring",
  "roxmltree",
  "rusqlite",
  "russh",

@@ -62,11 +62,35 @@ async function load(first = false) {
   }
   refresh()
 }
+m.logout = () => {
+  generation++
+  resetFilters()
+  m.token = ""
+  m.raw = {}
+  m.cfg = null
+  m.job = null
+  m.step = 0
+  m.diagnostics = {}
+  m.logs = []
+  dirty.set(false)
+  page.set("登录")
+
+  menu.set(false)
+  modal.set(null)
+  m.history = []
+  m.state = {}
+  m.cache = {}
+  m.index = 0
+}
 function login() {
-  let value = ""
+  let username = "",
+    password = ""
   function submit() {
     act(async () => {
-      m.token = value.trim()
+      const session = await api("login", { username, password })
+      m.token = session.token
+      m.username = session.username
+      m.defaultPassword = session.defaultPassword
       await load(true)
     })
   }
@@ -77,17 +101,20 @@ function login() {
           <Image src={logo} class="w-12 h-12" />
           <Text class={"text-xl font-bold " + ink}>YMPT</Text>
         </View>
-        {heading(
-          "登录管理台",
-          "输入 YMPT_WEB_TOKEN，或读取主目录中的 web.token 文件。令牌仅在当前页面内存中保留。",
-        )}
+        {heading("登录管理台", "使用此设备的管理账号登录。")}
+        <Input
+          class={input}
+          placeholder="用户名"
+          accessibilityLabel="用户名"
+          onChange={(e) => (username = e.value)}
+        />
         <Input
           class={input}
           masked
-          placeholder="管理令牌"
-          accessibilityLabel="管理令牌"
+          placeholder="密码"
+          accessibilityLabel="密码"
           autoComplete="off"
-          onChange={(e) => (value = e.value)}
+          onChange={(e) => (password = e.value)}
           onSubmit={submit}
         />
         {button("登录", submit, "primary")}
@@ -172,21 +199,21 @@ function workspace() {
           )}
           {button("刷新", reload)}
           {button("退出", () =>
-            ask("退出登录", "清除页面中的令牌和未保存的修改。", () => {
-              generation++
-              resetFilters()
-              m.token = ""
-              m.raw = {}
-              m.cfg = null
-              m.job = null
-              m.step = 0
-              m.diagnostics = {}
-              m.logs = []
-              dirty.set(false)
-              page.set("登录")
+            ask("退出登录", "当前会话将结束，未保存的修改会丢失。", async () => {
+              try {
+                await api("logout", {})
+              } finally {
+                m.logout()
+              }
             }),
           )}
         </View>
+        {m.defaultPassword ? (
+          <View class={row}>
+            <Text class="text-amber-700 dark:text-amber-400">正在使用默认密码</Text>
+            {button("修改密码", () => go("系统设置"))}
+          </View>
+        ) : null}
         {feedback()}
         {dirty() ? (
           <View class={row}>
@@ -295,7 +322,7 @@ async function watch() {
       }
     }
   } catch {
-    say("连接中断，请刷新重试", true)
+    if (m.token) say("连接中断，请刷新重试", true)
   } finally {
     polling = false
   }

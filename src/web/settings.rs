@@ -172,7 +172,7 @@ fn backup(app: &App) -> PathBuf {
     name.push(".web.bak");
     name.into()
 }
-fn atomic(path: &Path, data: &str) -> Result<()> {
+pub(super) fn atomic(path: &Path, data: &str) -> Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

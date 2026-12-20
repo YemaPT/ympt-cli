@@ -8,8 +8,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::{collections::HashMap, io::Read, net::SocketAddr, thread, time::Duration};
-use subtle::ConstantTimeEq;
 
+mod auth;
 mod jobs;
 mod monitor;
 mod settings;
@@ -21,8 +21,8 @@ type Assets = HashMap<String, Bytes>;
 struct App {
     home: PathBuf,
     path: PathBuf,
-    origin: String,
-    authorization: String,
+    origin: Option<String>,
+    auth: auth::Auth,
     assets: Assets,
     workers: Arc<tokio::sync::Semaphore>,
     jobs: Mutex<jobs::Queue>,
@@ -85,11 +85,26 @@ async fn dispatch(State(app): State<Arc<App>>, req: Request) -> Response {
 
 async fn handle(app: Arc<App>, req: Request) -> Response {
     let headers = req.headers();
-    let host = app.origin.split_once("://").map(|(_, h)| h).unwrap_or("");
-    if !headers.get("host").is_some_and(|v| v == host)
-        || headers
-            .get("origin")
-            .is_some_and(|v| v != app.origin.as_str())
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let origin = app
+        .origin
+        .clone()
+        .unwrap_or_else(|| format!("http://{host}"));
+    let valid_host = if app.origin.is_some() {
+        origin.split_once("://").is_some_and(|(_, h)| h == host)
+    } else {
+        host.parse::<SocketAddr>().is_ok()
+            || host.parse::<std::net::IpAddr>().is_ok()
+            || host == "localhost"
+            || host
+                .strip_prefix("localhost:")
+                .is_some_and(|p| p.parse::<u16>().is_ok())
+    };
+    if !valid_host
+        || headers.get("origin").is_some_and(|v| v != origin.as_str())
         || headers
             .get("sec-fetch-site")
             .is_some_and(|v| v == "cross-site")
@@ -104,16 +119,21 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
             StatusCode::NOT_FOUND.into_response()
         };
     };
-    if !headers
+    let route = format!("{} {}", req.method(), endpoint);
+    let key = headers
         .get("authorization")
-        .is_some_and(|v| bool::from(v.as_bytes().ct_eq(app.authorization.as_bytes())))
-    {
-        return error(StatusCode::UNAUTHORIZED, "请输入正确的管理令牌");
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    if route != "POST login" && !app.auth.authorized(&key, route == "POST logout") {
+        return error(StatusCode::UNAUTHORIZED, "请重新登录");
     }
-    if req.method() == "GET" && endpoint == "events" {
+    if route == "POST logout" {
+        return Json(json!({"ok":true})).into_response();
+    }
+    if route == "GET events" {
         return monitor::events();
     }
-    let route = format!("{} {}", req.method(), endpoint);
     let Ok(permit) = app.workers.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "服务繁忙");
     };
@@ -141,11 +161,20 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     };
     let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        app.run(&route, body)
+        match route.as_str() {
+            "POST login" | "POST credentials" => {
+                app.auth
+                    .submit(&app.home, body, route == "POST credentials", &key)
+            }
+            _ if !app.auth.authorized(&key, false) => {
+                Ok(error(StatusCode::UNAUTHORIZED, "请重新登录"))
+            }
+            _ => app.run(&route, body).map(|v| Json(v).into_response()),
+        }
     })
     .await;
     match response {
-        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             let message = settings::safe_error(&e);
             let code = if message.contains("重新加载") || message.contains("正在执行") {
@@ -177,41 +206,6 @@ impl App {
     }
 }
 
-fn credentials(home: &Path, addr: SocketAddr) -> Result<String> {
-    let token = if let Ok(token) = std::env::var("YMPT_WEB_TOKEN") {
-        token
-    } else {
-        ensure!(
-            addr.ip().is_loopback(),
-            "外部监听必须显式设置 YMPT_WEB_TOKEN"
-        );
-        let path = home.join("web.token");
-        if !path.exists() {
-            let mut random = [0u8; 32];
-            getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("生成管理令牌失败"))?;
-            init::save(&path, &hex::encode(random), false)?;
-        }
-        ensure!(path.symlink_metadata()?.is_file(), "管理令牌文件无效");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            ensure!(
-                path.metadata()?.permissions().mode() & 0o077 == 0,
-                "请将 web.token 权限设为 600"
-            );
-        }
-        eprintln!("管理令牌文件 {}", path.display());
-        let mut value = String::new();
-        File::open(&path)?.take(259).read_to_string(&mut value)?;
-        ensure!(value.len() <= 258, "管理令牌文件过大");
-        value.trim().to_owned()
-    };
-    ensure!(
-        (32..=256).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic()),
-        "管理令牌需要 32 至 256 字节随机可见 ASCII 字符"
-    );
-    Ok(format!("Bearer {token}"))
-}
 fn browse(origin: &str) {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
@@ -236,11 +230,12 @@ pub fn serve(
     open: bool,
     daemon: Option<bool>,
 ) -> Result<()> {
-    let authorization = credentials(home, addr)?;
+    let auth = auth::Auth::load(home)?;
     let socket = std::net::TcpListener::bind(addr).context("管理端口监听失败")?;
     let addr = socket.local_addr()?;
     socket.set_nonblocking(true)?;
-    let origin = std::env::var("YMPT_WEB_ORIGIN").unwrap_or_else(|_| {
+    let pinned = std::env::var("YMPT_WEB_ORIGIN").ok();
+    let origin = pinned.clone().unwrap_or_else(|| {
         if addr.ip().is_unspecified() {
             format!("http://127.0.0.1:{}", addr.port())
         } else {
@@ -265,8 +260,8 @@ pub fn serve(
         home: home.into(),
         path: path.into(),
         assets: load_assets()?,
-        authorization,
-        origin: origin.clone(),
+        auth,
+        origin: pinned,
         workers: Arc::new(tokio::sync::Semaphore::new(8)),
         jobs: Mutex::new(jobs::Queue::default()),
         daemon: daemon.is_some(),
@@ -294,6 +289,9 @@ pub fn serve(
             result
         })?;
     eprintln!("YMPT Web {origin}");
+    if addr.ip().is_unspecified() {
+        eprintln!("正在监听 {addr}，可通过本机的局域网 IP 访问");
+    }
     if open {
         browse(&origin)
     }

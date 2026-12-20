@@ -30,7 +30,7 @@ pub enum Command {
     /// 启动浏览器管理界面，不运行自动巡检
     #[cfg(feature = "web")]
     Web {
-        #[arg(long, default_value = "127.0.0.1:8732")]
+        #[arg(long, default_value = WEB_LISTEN)]
         listen: std::net::SocketAddr,
         #[arg(long)]
         open: bool,
@@ -191,3 +191,6 @@ impl SeedArgs {
         })
     }
 }
+
+#[cfg(feature = "web")]
+pub const WEB_LISTEN: &str = "0.0.0.0:28732";

@@ -72,7 +72,7 @@ docker pull ghcr.io/yemapt/ympt-cli:dev
 
 ## Web 管理台
 
-运行 `ympt web --open`，复制终端提示的 `web.token` 文件内容登录，可通过向导配置、测试下载器、预演并确认辅种。默认只监听本机。需要同时运行自动巡检时使用 `ympt daemon --web`，已有配置可能立即执行。见 [Web 管理、NAS 与 Docker 部署](docs/guide/web.md)。
+运行 `ympt web --open`，打开 `http://127.0.0.1:28732`，首次使用 `admin` / `adminadmin` 登录，可通过向导配置、测试下载器、预演并确认辅种。默认监听 `0.0.0.0:28732`，请在可信网络中立即到「系统设置 → 管理账号」修改密码，切勿直接暴露到公网。需要同时运行自动巡检时使用 `ympt daemon --web`，已有配置可能立即执行。见 [Web 管理、NAS 与 Docker 部署](docs/guide/web.md)。
 
 ## 第一次使用
 

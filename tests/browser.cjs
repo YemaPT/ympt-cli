@@ -1,6 +1,6 @@
 const { chromium } = require("playwright")
 const assert = require("node:assert/strict")
-const { TEST_URL, TEST_TOKEN, MOCK_KEY, MOCK_URL, MOCK_PASSWORD } = process.env
+const { TEST_URL, MOCK_KEY, MOCK_URL, MOCK_PASSWORD } = process.env
 
 async function test() {
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || "chrome" })
@@ -22,9 +22,10 @@ async function test() {
     }
     const start = Date.now()
     await p.goto(TEST_URL)
-    await p.getByPlaceholder("管理令牌").waitFor()
+    await p.getByPlaceholder("用户名").waitFor()
     console.log("Login ready (ms)", Date.now() - start)
-    await p.getByPlaceholder("管理令牌").fill(TEST_TOKEN)
+    await p.getByPlaceholder("用户名").fill("admin")
+    await p.getByPlaceholder("密码").fill("adminadmin")
     await click("登录")
     if (process.env.TEST_LIST) {
       await click("辅种任务")
@@ -44,6 +45,7 @@ async function test() {
       assert.deepEqual(errors, [])
       return
     }
+    await see("验证并绑定账号")
     await p.locator("input[type=password]").first().fill(MOCK_KEY)
     await click("验证并绑定账号")
     await see("已验证用户 42")
@@ -56,7 +58,7 @@ async function test() {
     await click("下一步")
     await click("保存并预演")
     await see("确认保存配置")
-    for (const secret of [MOCK_KEY, MOCK_PASSWORD, TEST_TOKEN])
+    for (const secret of [MOCK_KEY, MOCK_PASSWORD, "adminadmin"])
       assert(!(await p.locator("body").innerText()).includes(secret))
     await click("保存配置")
     await see("sample.dat")
@@ -86,6 +88,19 @@ async function test() {
     await click("☰")
     await click("执行记录")
     await see("最近 2 次运行")
+    await p.setViewportSize({ width: 1200, height: 860 })
+    await click("修改密码")
+    await p.getByPlaceholder("管理用户名").fill("operator")
+    await p.getByPlaceholder("当前密码").fill("adminadmin")
+    await p.getByPlaceholder("新密码（至少 8 个字符）").fill("test-credentials")
+    await p.getByPlaceholder("确认新密码").fill("test-credentials")
+    await click("保存管理账号")
+    await see("管理账号已更新，请重新登录")
+    await p.getByPlaceholder("用户名").fill("operator")
+    await p.getByPlaceholder("密码").fill("test-credentials")
+    await click("登录")
+    await see("运行概览")
+    assert.equal(await text("修改密码").count(), 0)
     assert(stream)
     assert.deepEqual(errors, [])
   } finally {

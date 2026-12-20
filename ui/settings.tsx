@@ -11,6 +11,7 @@ import {
   choice,
   configure,
   diagnostics,
+  dirty,
   get,
   heading,
   ink,
@@ -627,6 +628,7 @@ export function settings(name: string) {
     )
   return (
     <View class="gap-4">
+      {management()}
       {account()}
       <View class={panel}>
         {heading("服务设置", "密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
@@ -648,6 +650,60 @@ export function settings(name: string) {
             )
           : null}
       </View>
+    </View>
+  )
+}
+
+function management() {
+  let username = m.username,
+    password = "",
+    newPassword = "",
+    confirm = ""
+  function submit() {
+    act(async () => {
+      if (dirty()) throw Error("请先保存或放弃其他设置的修改")
+      if (!username.trim() || !password) throw Error("请输入用户名和当前密码")
+      if (newPassword !== confirm) throw Error("两次输入的新密码不一致")
+      if (username.trim() === m.username && !newPassword) throw Error("请修改用户名或填写新密码")
+      await api("credentials", { username, password, newPassword })
+      m.logout()
+      say("管理账号已更新，请重新登录")
+    })
+  }
+  return (
+    <View class={panel}>
+      {heading("管理账号", "只改用户名时，新密码留空。保存后所有设备需重新登录。")}
+      <Text class={muted}>管理用户名</Text>
+      <Input
+        class={input}
+        placeholder="管理用户名"
+        defaultValue={username}
+        accessibilityLabel="管理用户名"
+        onChange={(e) => (username = e.value)}
+      />
+      <Input
+        class={input}
+        masked
+        placeholder="当前密码"
+        accessibilityLabel="当前密码"
+        onChange={(e) => (password = e.value)}
+      />
+      <Input
+        class={input}
+        masked
+        placeholder="新密码（至少 8 个字符）"
+        accessibilityLabel="新密码"
+        onChange={(e) => (newPassword = e.value)}
+      />
+      <Input
+        class={input}
+        masked
+        placeholder="确认新密码"
+        accessibilityLabel="确认新密码"
+        onChange={(e) => (confirm = e.value)}
+        onSubmit={submit}
+      />
+      {button("保存管理账号", submit, "primary")}
     </View>
   )
 }

@@ -34,3 +34,4 @@ dist/
 
 /web.token
 *.web.bak
+web-auth.json

@@ -14,9 +14,10 @@ repository = "https://github.com/YemaPT/ympt-cli"
 
 [features]
 default = ["web"]
-web = ["dep:axum", "dep:futures-util", "dep:getrandom", "tokio/sync"]
+web = ["dep:ring", "dep:axum", "dep:futures-util", "dep:getrandom", "tokio/sync"]
 
 [dependencies]
+ring = {version="0.17", optional=true}
 futures-util = {version="0.3", optional=true, default-features=false, features=["std"]}
 axum = {version="0.8", optional=true, default-features=false, features=["http1","tokio","json"]}
 getrandom = {version="0.4", optional=true}
@@ -58,6 +59,10 @@ zip = {version="9.9", default-features=false, features=["deflate-flate2-zlib-rs"
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.4"
+
+# Keep PBKDF2 login latency practical in local development and browser tests.
+[profile.dev.package.ring]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

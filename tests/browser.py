@@ -19,7 +19,7 @@ class Browser(unittest.TestCase):
         )
         fixture.launch()
         env = dict(
-            os.environ, TEST_URL=fixture.base, TEST_TOKEN=fixture.token, TEST_LIST="1"
+            os.environ, TEST_URL=fixture.base, TEST_LIST="1"
         )
         subprocess.run(["node", "tests/browser.cjs"], env=env, check=True, timeout=100)
         self.assertFalse(fixture.s.calls["add"])
@@ -34,7 +34,6 @@ class Browser(unittest.TestCase):
         env = dict(
             os.environ,
             TEST_URL=fixture.base,
-            TEST_TOKEN=fixture.token,
             MOCK_URL=fixture.url,
             MOCK_KEY=it.SECRET,
             MOCK_PASSWORD=it.PASSWORD,

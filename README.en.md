@@ -50,7 +50,7 @@ To return to stable, run `ympt upgrade --channel stable` or recreate the contain
 
 ## Web management
 
-Run `ympt web --open` and sign in with the contents of the local `web.token` file. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is loopback only. Use `ympt daemon --web` for scheduling. Existing schedules may execute immediately. See the [Web guide](docs/guide/web.md).
+Run `ympt web --open` and sign in at `http://127.0.0.1:28732` with `admin` / `adminadmin` on a fresh installation. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is `0.0.0.0:28732`. Use a trusted network, change the password immediately under 系统设置 → 管理账号 and keep the port off the public internet. Use `ympt daemon --web` for scheduling. Existing schedules may execute immediately. See the [Web guide](docs/guide/web.md).
 
 ## First run
 

@@ -476,7 +476,7 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
                 cli,
                 &home,
                 &path,
-                listen.unwrap_or("127.0.0.1:8732".parse()?),
+                listen.unwrap_or(WEB_LISTEN.parse()?),
                 false,
                 Some(once_now),
             );

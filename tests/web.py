@@ -1,6 +1,7 @@
 """Management API tests using the disposable local CLI fixtures."""
 
 import json
+import os
 import secrets
 import subprocess
 import time
@@ -16,15 +17,15 @@ class Web(unittest.TestCase):
     write = it.TestCLI.write
     repair_setup = it.TestCLI.repair_setup
 
-    def launch(self, daemon=False):
-        self.token = secrets.token_hex(32)
+    def launch(self, daemon=False, username="admin", password="adminadmin"):
+        self.token = ""
         args = ["daemon", "--web"] if daemon else ["web"]
         self.proc = p = subprocess.Popen(
             [it.BIN, *args, "--listen", "127.0.0.1:0"],
             stderr=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             encoding="utf-8",
-            env=dict(self.env, YMPT_WEB_TOKEN=self.token),
+            env=self.env,
         )
 
         def stop():
@@ -39,8 +40,13 @@ class Web(unittest.TestCase):
 
         self.addCleanup(stop)
         line = p.stderr.readline()
+        if "默认管理密码" in line:
+            line = p.stderr.readline()
         self.assertIn("YMPT Web http://127.0.0.1:", line)
         self.base = line.split()[-1]
+        session = self.request("login", dict(username=username, password=password))
+        self.assertEqual(session["defaultPassword"], password == "adminadmin")
+        self.token = session["token"]
 
     def request(self, endpoint, data=None, method=None, status=200, **headers):
         h = {
@@ -67,7 +73,8 @@ class Web(unittest.TestCase):
                 "secret+token",
                 "passkey=private",
             ):
-                self.assertNotIn(secret, text)
+                if secret:
+                    self.assertNotIn(secret, text)
             self.assertEqual(response.status, status, text)
             return json.loads(text)
 
@@ -247,30 +254,54 @@ class Web(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(self.s.calls["add"], 1)
 
-    def test_generated_token(self):
-        p = subprocess.run(
-            [it.BIN, "web", "--listen", "0.0.0.0:0"],
-            env=self.env,
-            timeout=5,
-            capture_output=True,
-        )
+    def test_credentials(self):
+        self.launch()
+        lan = "192.168.1.10:28732"
+        self.request("status", Host=lan, Origin="http://" + lan)
+        self.request("status", Host=lan, Origin="http://localhost", status=403)
+        initial = dict(username="admin", password="adminadmin")
+        self.request("login", dict(initial, password="wrong"), status=401)
+        second = self.request("login", initial)["token"]
+        new = secrets.token_hex(16)
+        change = dict(username="manager", password="adminadmin", newPassword=new)
+        self.request("credentials", dict(change, password="wrong"), status=400)
+        self.request("credentials", dict(change, newPassword="short"), status=400)
+        self.request("credentials", change)
+        for key in [second, self.token]:
+            self.request("config", Authorization="Bearer " + key, status=401)
+        self.request("login", initial, status=401)
+        record = self.home / "web-auth.json"
+        self.assertNotIn(new, record.read_text())
+        if os.name == "posix":
+            self.assertEqual(record.stat().st_mode & 0o077, 0)
+        self.proc.terminate()
+        self.proc.wait(6)
+        self.launch(username="manager", password=new)
+        self.request("credentials", dict(username="renamed", password=new))
+        self.token = self.request("login", dict(username="renamed", password=new))["token"]
+        self.request("logout", {})
+        self.request("status", status=401)
+
+    def test_legacy_login(self):
+        token = secrets.token_hex(32)
+        self.env["YMPT_WEB_TOKEN"] = token
+        self.launch(password=token)
+        self.request("login", dict(username="admin", password="adminadmin"), status=401)
+        self.request("status", Authorization="Bearer " + token, status=401)
+
+    def test_login_limits(self):
+        self.launch()
+        for _ in range(8):
+            self.request("login", dict(username="admin", password="wrong"), status=401)
+        self.request("login", dict(username="admin", password="wrong"), status=429)
+        self.request("status")
+
+    def test_invalid_credentials_file(self):
+        (self.home / "web-auth.json").write_text("broken")
+        p = subprocess.run([it.BIN, "web", "--listen", "127.0.0.1:0"],
+                           env=self.env, timeout=5, capture_output=True)
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn(b"YMPT_WEB_TOKEN", p.stderr)
-        with subprocess.Popen(
-            [it.BIN, "web", "--listen", "127.0.0.1:0"],
-            env=self.env,
-            stderr=subprocess.PIPE,
-            encoding="utf-8",
-        ) as process:
-            try:
-                line = process.stderr.readline()
-                self.token = (self.home / "web.token").read_text()
-                self.assertNotIn(self.token, line)
-                self.base = process.stderr.readline().split()[-1]
-                self.request("status")
-            finally:
-                process.terminate()
-                process.wait(6)
+        self.assertIn("管理账号文件损坏", p.stderr.decode())
 
     def test_setup(self):
         self.path.unlink()
