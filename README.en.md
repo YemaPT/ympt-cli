@@ -50,7 +50,7 @@ To return to stable, run `ympt upgrade --channel stable` or recreate the contain
 
 ## Web management
 
-Run `ympt web --open` and sign in at `http://127.0.0.1:28732` with `admin` / `adminadmin` on a fresh installation. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is `0.0.0.0:28732` (configurable via `-p`, `--listen`, or `YMPT_WEB_LISTEN`). Use a trusted network, change the password immediately under 系统设置 → 管理账号 and keep the port off the public internet. `ympt daemon` starts scheduling together with the Web UI by default (pass `--no-web` for headless mode); existing schedules may execute immediately. See the [Web guide](docs/guide/web.md).
+Run `ympt web --open` and sign in at `http://127.0.0.1:28732` with `admin` / `adminadmin` on a fresh installation. The bundled Chinese UI covers setup, client checks, previews, execution and monitoring. The default listener is `0.0.0.0:28732` (configurable via `-p`, `--listen`, or `YMPT_WEB_LISTEN`). Use a trusted network, change the password immediately under 系统设置 → 管理账号 and keep the port off the public internet. `ympt daemon` starts scheduling together with the Web UI by default (pass `--no-web` for headless mode); existing schedules may execute immediately. See the [Web guide](https://yemapt.github.io/ympt-cli/guide/web.html).
 
 ## First run
 

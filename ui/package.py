@@ -19,10 +19,12 @@ for path in sorted(
         root / "package.py",
         root / "logo.png",
         root / "NSH-LICENSE",
-    ]
+    ],
+    key=lambda p: p.name,
 ):
     source.update(path.name.encode())
-    source.update(path.read_bytes().replace(b"\r\n", b"\n"))
+    data = path.read_bytes()
+    source.update(data if path.suffix == ".png" else data.replace(b"\r\n", b"\n"))
 stamp = root / "web.sha256"
 
 
@@ -36,7 +38,7 @@ def signature():
 
 
 if "--check" in sys.argv:
-    if signature() != stamp.read_text():
+    if signature() != stamp.read_text(encoding="utf-8"):
         sys.exit("Stale UI. Run python3 ui/package.py")
     sys.exit()
 
