@@ -94,6 +94,8 @@ class Web(unittest.TestCase):
             self.assertIn(b"YMPT", r.read())
         self.request("config", status=401, Authorization="invalid")
         self.request("config", status=403, Origin="http://invalid.local")
+        self.request("config", Host="any-domain.local")
+        self.request("system", {"serverDomains": []}, "PATCH")
         self.request("config", status=403, Host="invalid.local")
         cfg = self.request("config")
         self.assertTrue(cfg["raw"]["clients"][0]["password"]["$keep"])
@@ -589,11 +591,11 @@ class Web(unittest.TestCase):
         sys_cfg = self.request("system")
         self.assertEqual(sys_cfg["language"], "zh-CN")
         self.assertEqual(sys_cfg["maxAuthFailures"], 8)
-        self.assertEqual(sys_cfg["banDurationSecs"], 60)
+        self.assertEqual(sys_cfg["banDurationSecs"], 3600)
         self.assertTrue(sys_cfg["clickjackingProtection"])
         self.assertTrue(sys_cfg["csrfProtection"])
         self.assertTrue(sys_cfg["hostHeaderValidation"])
-        self.assertEqual(sys_cfg["serverDomains"], [])
+        self.assertEqual(sys_cfg["serverDomains"], ["*"])
 
         # Clickjacking toggle immediately affects X-Frame-Options & CSP.
         with urllib.request.urlopen(self.base, timeout=4) as r:

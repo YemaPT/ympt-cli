@@ -711,11 +711,11 @@ function webUiDraft() {
     m.systemDraft = {
       language: s.language || "zh-CN",
       maxAuthFailures: String(s.maxAuthFailures ?? 8),
-      banDurationSecs: String(s.banDurationSecs ?? 60),
+      banDurationSecs: String(s.banDurationSecs ?? 3600),
       clickjackingProtection: s.clickjackingProtection ?? true,
       csrfProtection: s.csrfProtection ?? true,
       hostHeaderValidation: s.hostHeaderValidation ?? true,
-      serverDomainsText: Array.isArray(s.serverDomains) ? s.serverDomains.join(", ") : "",
+      serverDomainsText: Array.isArray(s.serverDomains) ? s.serverDomains.join(", ") : "*",
     }
   }
   return m.systemDraft
@@ -794,7 +794,7 @@ function webUiSettings() {
           class={input}
           accessibilityLabel={t("禁止此 IP 访问时长（秒）")}
           defaultValue={d.banDurationSecs}
-          placeholder="60"
+          placeholder="3600"
           onChange={(e) => (d.banDurationSecs = e.value)}
         />
       </View>

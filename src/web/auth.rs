@@ -18,7 +18,7 @@ const SYSTEM_CONFIG_FILE: &str = "system.yaml";
 const COOKIE_NAME: &str = "ympt_session";
 const DEFAULT_SESSION_TTL_DAYS: u16 = 7;
 const DEFAULT_MAX_AUTH_FAILURES: u32 = 8;
-const DEFAULT_BAN_DURATION_SECS: u64 = 60;
+const DEFAULT_BAN_DURATION_SECS: u64 = 3600;
 const MAX_SYSTEM_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_TRACKED_IPS: usize = 4096;
 
@@ -33,6 +33,9 @@ fn default_ban_duration_secs() -> u64 {
 }
 fn default_true() -> bool {
     true
+}
+fn default_server_domains() -> Vec<String> {
+    vec!["*".into()]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -93,7 +96,7 @@ struct WebSystemConfig {
     csrf_protection: bool,
     #[serde(default = "default_true")]
     host_header_validation: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default = "default_server_domains")]
     server_domains: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account: Option<StoredAccount>,
@@ -111,7 +114,7 @@ impl Default for WebSystemConfig {
             clickjacking_protection: true,
             csrf_protection: true,
             host_header_validation: true,
-            server_domains: Vec::new(),
+            server_domains: default_server_domains(),
             account: None,
         }
     }
