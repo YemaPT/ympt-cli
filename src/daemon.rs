@@ -34,7 +34,8 @@ fn notify(c: &Config, summary: &Value) -> Result<()> {
 pub(crate) fn send(c: &Config, summary: &Value, test: bool) -> Result<()> {
     let d = &c.daemon;
     let Some(url) = &d.webhook else { return Ok(()) };
-    let changed = summary["added"] != 0 || summary["taken_over"] != 0;
+    let repaired = summary["recheck_requested"].as_u64().unwrap_or(0);
+    let changed = summary["added"] != 0 || summary["taken_over"] != 0 || repaired != 0;
     let failed = summary["failed"] != 0;
     if !test
         && !match d.notify_on {
@@ -46,10 +47,17 @@ pub(crate) fn send(c: &Config, summary: &Value, test: bool) -> Result<()> {
     {
         return Ok(());
     }
-    let text = format!(
-        "ympt 扫描 {}，新增 {}，接管 {}，失败 {}",
-        summary["scanned"], summary["added"], summary["taken_over"], summary["failed"]
-    );
+    let text = if summary.get("recheck_requested").is_some() {
+        format!(
+            "ympt 修复扫描 {}，已修复 {}，失败 {}",
+            summary["scanned"], repaired, summary["failed"]
+        )
+    } else {
+        format!(
+            "ympt 扫描 {}，新增 {}，接管 {}，失败 {}",
+            summary["scanned"], summary["added"], summary["taken_over"], summary["failed"]
+        )
+    };
     let text = if test {
         "YMPT 通知测试".to_owned()
     } else {
@@ -212,12 +220,19 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
         let hooks = crate::hook::Hooks::open(&cfg.daemon, listener.as_ref())?;
         fs::write(&marker, pid.to_string_lossy().as_bytes())?;
         log("info", "配置验证通过，开始调度");
-        let task = &cfg.daemon.tasks.seed;
-        let mut due = Instant::now()
-            + if task.run_on_start {
+        let seed_task = &cfg.daemon.tasks.seed;
+        let repair_task = &cfg.daemon.tasks.repair;
+        let mut seed_due = Instant::now()
+            + if seed_task.run_on_start {
                 Duration::ZERO
             } else {
-                delay(task)
+                delay(seed_task)
+            };
+        let mut repair_due = Instant::now()
+            + if repair_task.run_on_start {
+                Duration::ZERO
+            } else {
+                delay(repair_task)
             };
         #[cfg(feature = "web")]
         let managed = matches!(
@@ -238,13 +253,23 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
                 queued = h.drain()
             }
             #[cfg(feature = "web")]
-            if let Some(rev) = &revision
-                && crate::web::schedule(task.enabled.then_some(due), rev, marker.exists())
-            {
-                due = Instant::now()
+            if let Some(rev) = &revision {
+                let (run_seed_now, run_repair_now) = crate::web::schedule(
+                    seed_task.enabled.then_some(seed_due),
+                    repair_task.enabled.then_some(repair_due),
+                    rev,
+                    marker.exists(),
+                );
+                if run_seed_now {
+                    seed_due = Instant::now();
+                }
+                if run_repair_now {
+                    repair_due = Instant::now();
+                }
             }
-            let full = task.enabled && Instant::now() >= due;
-            if full || !queued.is_empty() {
+            let due_seed = seed_task.enabled && Instant::now() >= seed_due;
+            let due_repair = repair_task.enabled && Instant::now() >= repair_due;
+            if due_seed || due_repair || !queued.is_empty() {
                 let run = (|| -> Result<bool> {
                     let path = home.join("seed.lock");
                     let _lock = match lock(&path) {
@@ -260,15 +285,19 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
                     };
                     let triggered = std::mem::take(&mut queued);
                     // A targeted refresh bypasses negative cache without refreshing the whole library.
-                    let mut batches = Vec::new();
-                    if full {
-                        batches.push(("daemon", Vec::new()));
+                    let mut batches: Vec<(&str, Option<SeedCmd>, Vec<String>)> = Vec::new();
+                    if due_seed {
+                        batches.push(("daemon", None, Vec::new()));
                     }
                     for batch in triggered.chunks(100) {
-                        batches.push(("event", batch.to_vec()));
+                        batches.push(("event", None, batch.to_vec()));
                     }
-                    for (trigger, hashes) in batches {
+                    if due_repair {
+                        batches.push(("daemon-repair", Some(SeedCmd::Repair), Vec::new()));
+                    }
+                    for (trigger, action, hashes) in batches {
                         let args = SeedArgs {
+                            action,
                             filter: Some("all".into()),
                             yes: true,
                             mode: if hashes.is_empty() {
@@ -304,8 +333,11 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
                         log("warn", "失败通知发送失败")
                     }
                 }
-                if full && !busy {
-                    due = Instant::now() + delay(task);
+                if due_seed && !busy {
+                    seed_due = Instant::now() + delay(seed_task);
+                }
+                if due_repair && !busy {
+                    repair_due = Instant::now() + delay(repair_task);
                 }
             }
             wait();

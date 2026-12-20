@@ -31,7 +31,8 @@ ympt config check --offline
 | `seed.policy.layout_mismatch_policy` | auto_rename | 可选 skip 或 recheck_paused |
 | `seed.policy.add_paused` | false | 硬链接任务始终暂停 |
 | `daemon.notify_proxy` | 未配置 | 仅用于出站通知 |
-| `daemon.tasks.seed` | 1h 周期 | [自动巡检](../features/daemon.md) |
+| `daemon.tasks.seed` | 1h 周期 | 定时辅种配置，见[自动巡检](../features/daemon.md) |
+| `daemon.tasks.repair` | 默认关闭，6h 周期 | 定时修复配置，独立于定时辅种，按需开启 |
 | `cache` | SQLite | [缓存管理](../features/cache.md) |
 | `logging` | info，按日保留 14 份 | 使用 format 设置 pretty 或 json |
 | `upgrade.channel` | 正式版 | 预览版填写 dev |

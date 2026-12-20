@@ -255,6 +255,27 @@ const EN: Record<string, string> = {
   "布局、限速和高级选项": "Layout, Limits & Advanced",
   "异号接管 · 谨慎启用": "Takeover · Enable With Caution",
   定时任务: "Scheduled Tasks",
+  定时辅种: "Scheduled Seed",
+  定时修复: "Scheduled Repair",
+  "定时辅种 (seed)": "Scheduled Seed (seed)",
+  "定时修复 (repair)": "Scheduled Repair (repair)",
+  "按计划扫描下载器并自动跨站辅种或接管。使用 ympt daemon 启动调度，开启后会自动写入下载器。":
+    "Periodically scan downloaders and cross-seed or take over tasks. Runs under ympt daemon.",
+  "定期扫描缺失文件的辅种任务，移除失效辅种（保留文件）并触发原种校验，与定时辅种独立配置。":
+    "Periodically scan missing-file cross-seed tasks, remove broken tasks (keeping files), and recheck sources. Configured independently from Seed.",
+  "暂停周期任务不影响已配置的实时回调。":
+    "Pausing periodic tasks does not affect configured realtime callbacks.",
+  立即执行辅种: "Run Seed Now",
+  "按已生效的策略执行整轮辅种任务，可能自动添加或接管种子。未保存的修改不参与本轮。":
+    "Run a full seeding pass using the active config. Unsaved edits are not included.",
+  "已提交辅种巡检，请在执行记录查看结果": "Seed run submitted; check History for results",
+  开始辅种: "Start Seed",
+  预演修复: "Preview Repair",
+  立即执行修复: "Run Repair Now",
+  "按已生效的配置执行整轮修复任务，会移除缺失文件的辅种任务（保留文件）并请求原种校验。":
+    "Run a full repair pass using the active config. Missing-file cross-seed tasks will be removed (files kept) and source torrents rechecked.",
+  "已提交修复巡检，请在执行记录查看结果": "Repair run submitted; check History for results",
+  开始修复: "Start Repair",
   "使用 ympt daemon 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。":
     "Start scheduling with ympt daemon. Enabled tasks write to downloaders automatically.",
   先预演: "Dry-Run First",
@@ -411,6 +432,8 @@ const EN: Record<string, string> = {
   "移除下载器 {0}": "Remove downloader {0}",
   "请先添加一个下载器": "Add at least one downloader first",
   "下次巡检  {0}": "Next run  {0}",
+  "下次辅种  {0}": "Next seed  {0}",
+  "下次修复  {0}": "Next repair  {0}",
   "缓存 {0}": "Cache {0}",
   "环境变量优先于文件 · {0}": "Env vars override file · {0}",
   "另有 {0} 项修改": "{0} more changes",

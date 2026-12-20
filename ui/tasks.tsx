@@ -388,13 +388,22 @@ function trend() {
 }
 function dashboard() {
   const last = m.history[0] || {}
+  const nextSeed = m.state.nextSeed ?? m.state.next ?? 0
+  const nextRepair = m.state.nextRepair ?? 0
   return (
     <View class="gap-4">
       <View class="p-6 rounded-2xl gap-4 bg-teal-900">
         <Text class="text-teal-200 text-sm">YMPT / {t(states[m.state.daemon] || "")}</Text>
         <Text class="text-white text-2xl font-semibold">
-          {m.state.next ? tf("下次巡检  {0}", date(m.state.next)) : t("暂无计划中的巡检")}
+          {nextSeed
+            ? tf("下次辅种  {0}", date(nextSeed))
+            : nextRepair
+              ? tf("下次修复  {0}", date(nextRepair))
+              : t("暂无计划中的巡检")}
         </Text>
+        {nextSeed && nextRepair ? (
+          <Text class="text-teal-200 text-sm">{tf("下次修复  {0}", date(nextRepair))}</Text>
+        ) : null}
         <View class={row}>
           {button("开始预演", () => run("preview"))}
           {button("巡检设置", () => page.set("自动巡检"), "primary")}

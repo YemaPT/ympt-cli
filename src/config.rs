@@ -407,6 +407,16 @@ pub struct Daemon {
 #[serde(deny_unknown_fields)]
 pub struct Tasks {
     pub seed: Schedule,
+    #[serde(default = "default_repair_schedule")]
+    pub repair: Schedule,
+}
+fn default_repair_schedule() -> Schedule {
+    Schedule {
+        enabled: false,
+        interval: Time(6 * 3_600_000),
+        jitter: Time(45_000),
+        run_on_start: false,
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -897,6 +907,10 @@ impl Config {
         ensure!(
             cfg.daemon.tasks.seed.interval.0 > 0,
             "daemon.tasks.seed.interval 必须大于 0"
+        );
+        ensure!(
+            cfg.daemon.tasks.repair.interval.0 > 0,
+            "daemon.tasks.repair.interval 必须大于 0"
         );
         ensure!(
             matches!(

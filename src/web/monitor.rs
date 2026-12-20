@@ -8,10 +8,11 @@ use std::{
     time::Instant,
 };
 
-static DUE: AtomicI64 = AtomicI64::new(0);
+static DUE_SEED: AtomicI64 = AtomicI64::new(0);
+static DUE_REPAIR: AtomicI64 = AtomicI64::new(0);
 static LOADED: Mutex<String> = Mutex::new(String::new());
 static FAILED: Mutex<String> = Mutex::new(String::new());
-static REQUEST: Mutex<Option<String>> = Mutex::new(None);
+static REQUEST: Mutex<Option<(String, String)>> = Mutex::new(None);
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static WOKEN: AtomicBool = AtomicBool::new(false);
 static WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
@@ -93,14 +94,20 @@ pub(super) fn events() -> Response {
     );
     ([("x-accel-buffering", "no")], Sse::new(stream)).into_response()
 }
-pub fn schedule(due: Option<Instant>, source: &str, valid: bool) -> bool {
-    DUE.store(
-        due.map(|d| {
-            db::now().saturating_add(d.saturating_duration_since(Instant::now()).as_millis() as i64)
-        })
-        .unwrap_or_default(),
-        Ordering::Relaxed,
-    );
+fn to_epoch_ms(due: Option<Instant>) -> i64 {
+    due.map(|d| {
+        db::now().saturating_add(d.saturating_duration_since(Instant::now()).as_millis() as i64)
+    })
+    .unwrap_or_default()
+}
+pub fn schedule(
+    seed_due: Option<Instant>,
+    repair_due: Option<Instant>,
+    source: &str,
+    valid: bool,
+) -> (bool, bool) {
+    DUE_SEED.store(to_epoch_ms(seed_due), Ordering::Relaxed);
+    DUE_REPAIR.store(to_epoch_ms(repair_due), Ordering::Relaxed);
     if valid {
         if let Ok(mut failed) = FAILED.lock()
             && !failed.is_empty()
@@ -116,7 +123,13 @@ pub fn schedule(due: Option<Instant>, source: &str, valid: bool) -> bool {
         }
     }
     let requested = REQUEST.lock().ok().and_then(|mut pending| pending.take());
-    valid && due.is_some() && requested.as_deref() == Some(source)
+    match requested {
+        Some((rev, task)) if valid && rev == source => (
+            task == "seed" && seed_due.is_some(),
+            task == "repair" && repair_due.is_some(),
+        ),
+        _ => (false, false),
+    }
 }
 pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
     let src = settings::read(&app.path)?;
@@ -135,10 +148,24 @@ pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
         } else {
             "reloading"
         };
+        let next_seed = DUE_SEED.load(Ordering::Relaxed);
+        let next_repair = DUE_REPAIR.load(Ordering::Relaxed);
+        let next = match (next_seed, next_repair) {
+            (0, r) => r,
+            (s, 0) => s,
+            (s, r) => s.min(r),
+        };
         if route == "POST daemon/run" {
+            let task = body["task"].as_str().unwrap_or("seed");
+            ensure!(matches!(task, "seed" | "repair"), "未知定时任务类型");
+            let due = if task == "repair" {
+                next_repair
+            } else {
+                next_seed
+            };
             ensure!(
-                status == "active" && DUE.load(Ordering::Relaxed) > 0,
-                "请启用巡检并等待配置加载"
+                status == "active" && due > 0,
+                "请启用对应定时任务并等待配置加载"
             );
             ensure!(
                 body["confirm"] == true && body["revision"] == *loaded,
@@ -146,13 +173,18 @@ pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
             );
             let mut pending = REQUEST.lock().map_err(|_| anyhow::anyhow!("调度异常"))?;
             ensure!(pending.is_none(), "巡检正在执行");
-            *pending = Some(loaded.clone());
+            *pending = Some((loaded.clone(), task.to_owned()));
             wake();
-            return Ok(json!({"accepted":true}));
+            return Ok(json!({"accepted":true,"task":task}));
         }
-        return Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"daemon":status,"next":DUE.load(Ordering::Relaxed),"revision":rev}),
-        );
+        return Ok(json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "daemon": status,
+            "next": next,
+            "nextSeed": next_seed,
+            "nextRepair": next_repair,
+            "revision": rev
+        }));
     }
     let cfg = Config::parse(&src)?;
     if route == "GET logs" {
@@ -185,13 +217,22 @@ fn event(text: &str, cfg: &Config) -> (String, String) {
             let n = |key: &str| v[key].as_u64().unwrap_or_default();
             return (
                 String::new(),
-                format!(
-                    "{prefix}扫描 {} · 新增 {} · 接管 {} · 失败 {}",
-                    n("scanned"),
-                    n("added"),
-                    n("taken_over"),
-                    n("failed")
-                ),
+                if v.get("recheck_requested").is_some() {
+                    format!(
+                        "{prefix}修复扫描 {} · 已修复 {} · 失败 {}",
+                        n("scanned"),
+                        n("recheck_requested"),
+                        n("failed")
+                    )
+                } else {
+                    format!(
+                        "{prefix}扫描 {} · 新增 {} · 接管 {} · 失败 {}",
+                        n("scanned"),
+                        n("added"),
+                        n("taken_over"),
+                        n("failed")
+                    )
+                },
             );
         }
     }

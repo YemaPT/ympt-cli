@@ -49,7 +49,7 @@ const sections = [
 ]
 const menu = signal(false),
   booting = signal(true)
-m.preview = () => run("preview")
+m.preview = (kind = "preview") => run(kind)
 async function restore() {
   try {
     const session = await api("session")
@@ -435,7 +435,12 @@ async function watch() {
       }
     } else if (page() !== "登录") {
       const state = await api("status")
-      if (state.daemon !== m.state.daemon || Math.abs(state.next - m.state.next) > 500) {
+      if (
+        state.daemon !== m.state.daemon ||
+        Math.abs((state.next || 0) - (m.state.next || 0)) > 500 ||
+        Math.abs((state.nextSeed || 0) - (m.state.nextSeed || 0)) > 500 ||
+        Math.abs((state.nextRepair || 0) - (m.state.nextRepair || 0)) > 500
+      ) {
         m.state = state
         refresh()
         await update()

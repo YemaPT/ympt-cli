@@ -10,6 +10,7 @@ import {
   button,
   choice,
   configure,
+  date,
   diagnostics,
   dirty,
   get,
@@ -657,8 +658,11 @@ function wizardSummary() {
   const addPaused = Boolean(pol("add_paused"))
   const layoutPolicy =
     titles[pol("layout_mismatch_policy") as keyof typeof titles] || pol("layout_mismatch_policy")
-  const scheduled = Boolean(
+  const scheduledSeed = Boolean(
     get("daemon.tasks.seed.enabled") ?? get("daemon.tasks.seed.enabled", m.defaults),
+  )
+  const scheduledRepair = Boolean(
+    get("daemon.tasks.repair.enabled") ?? get("daemon.tasks.repair.enabled", m.defaults),
   )
   const list = clients()
   return (
@@ -718,7 +722,8 @@ function wizardSummary() {
           {summaryItem("每轮上限", maxAdd ? String(maxAdd) : t("不限"))}
           {summaryItem("添加后暂停", t(addPaused ? "是" : "否"))}
           {summaryItem("布局不一致时", t(String(layoutPolicy)))}
-          {summaryItem("自动巡检", t(scheduled ? "开启" : "关闭"))}
+          {summaryItem("定时辅种", t(scheduledSeed ? "开启" : "关闭"))}
+          {summaryItem("定时修复", t(scheduledRepair ? "开启" : "关闭"))}
         </View>
       </View>
     </View>
@@ -795,36 +800,88 @@ export function settings(name: string) {
   }
   if (name === "下载器") return downloader()
   if (name === "辅种策略") return policy()
-  if (name === "自动巡检")
+  if (name === "自动巡检") {
+    const nextSeed = m.state.nextSeed ?? m.state.next ?? 0
+    const nextRepair = m.state.nextRepair ?? 0
     return (
-      <View class={panel}>
-        {heading(
-          "定时任务",
-          "使用 ympt daemon 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。",
-        )}
-        {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
-        <View class={row}>
-          {button("先预演", () => m.preview())}
-          {m.state.daemon === "active" && m.state.next > 0
-            ? button(
-                "立即巡检",
-                () =>
-                  ask(
-                    "立即巡检",
-                    "按已生效的策略执行整轮任务，可能自动添加或接管种子。未保存的修改不参与本轮。",
-                    async () => {
-                      await api("daemon/run", { confirm: true, revision: m.cfg.revision })
-                      say("已提交巡检，请在执行记录查看结果")
-                    },
-                    "开始巡检",
-                  ),
-                "primary",
-              )
-            : null}
+      <View class="gap-4">
+        <View class={panel}>
+          {heading(
+            "定时辅种 (seed)",
+            "按计划扫描下载器并自动跨站辅种或接管。使用 ympt daemon 启动调度，开启后会自动写入下载器。",
+          )}
+          {m.state.daemon === "active" && nextSeed > 0 ? (
+            <Text class="text-sm text-teal-700 dark:text-teal-400">
+              {tf("下次辅种  {0}", date(nextSeed))}
+            </Text>
+          ) : null}
+          {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
+          <View class={row}>
+            {button("先预演", () => m.preview("preview"))}
+            {m.state.daemon === "active" && nextSeed > 0
+              ? button(
+                  "立即执行辅种",
+                  () =>
+                    ask(
+                      "立即执行辅种",
+                      "按已生效的策略执行整轮辅种任务，可能自动添加或接管种子。未保存的修改不参与本轮。",
+                      async () => {
+                        await api("daemon/run", {
+                          task: "seed",
+                          confirm: true,
+                          revision: m.cfg.revision,
+                        })
+                        say("已提交辅种巡检，请在执行记录查看结果")
+                      },
+                      "开始辅种",
+                    ),
+                  "primary",
+                )
+              : null}
+          </View>
         </View>
-        {fold("下载器事件回调", () => fields("daemon", "listen token"))}
+        <View class={panel}>
+          {heading(
+            "定时修复 (repair)",
+            "定期扫描缺失文件的辅种任务，移除失效辅种（保留文件）并触发原种校验，与定时辅种独立配置。",
+          )}
+          {m.state.daemon === "active" && nextRepair > 0 ? (
+            <Text class="text-sm text-teal-700 dark:text-teal-400">
+              {tf("下次修复  {0}", date(nextRepair))}
+            </Text>
+          ) : null}
+          {fields("daemon.tasks.repair", "enabled interval jitter run_on_start")}
+          <View class={row}>
+            {button("预演修复", () => m.preview("repair"))}
+            {m.state.daemon === "active" && nextRepair > 0
+              ? button(
+                  "立即执行修复",
+                  () =>
+                    ask(
+                      "立即执行修复",
+                      "按已生效的配置执行整轮修复任务，会移除缺失文件的辅种任务（保留文件）并请求原种校验。",
+                      async () => {
+                        await api("daemon/run", {
+                          task: "repair",
+                          confirm: true,
+                          revision: m.cfg.revision,
+                        })
+                        say("已提交修复巡检，请在执行记录查看结果")
+                      },
+                      "开始修复",
+                    ),
+                  "primary",
+                )
+              : null}
+          </View>
+        </View>
+        <View class={panel}>
+          {heading("下载器事件回调", "暂停周期任务不影响已配置的实时回调。")}
+          {fields("daemon", "listen token")}
+        </View>
       </View>
     )
+  }
   if (name === "消息通知")
     return (
       <View class={panel}>

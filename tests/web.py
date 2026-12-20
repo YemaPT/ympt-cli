@@ -256,6 +256,13 @@ class Web(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertGreater(status["next"], 0)
+        self.assertEqual(status["nextSeed"], status["next"])
+        self.assertEqual(status["nextRepair"], 0)
+        self.request(
+            "daemon/run",
+            dict(task="repair", revision=status["revision"], confirm=True),
+            status=400,
+        )
         self.assertFalse(self.s.calls["add"])
         self.request("daemon/run", dict(revision=status["revision"], confirm=True))
         for _ in range(80):
@@ -263,6 +270,42 @@ class Web(unittest.TestCase):
                 break
             time.sleep(0.05)
         self.assertEqual(self.s.calls["add"], 1)
+
+    def test_daemon_repair_task(self):
+        self.repair_setup()
+        self.cfg["daemon"] = {
+            "tasks": {
+                "seed": {"enabled": False, "run_on_start": False},
+                "repair": {"enabled": True, "interval": "6h", "run_on_start": False},
+            }
+        }
+        self.write()
+        self.launch(daemon=True)
+        for _ in range(80):
+            status = self.request("status")
+            if status["nextRepair"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(status["nextSeed"], 0)
+        self.assertGreater(status["nextRepair"], 0)
+        self.assertEqual(status["next"], status["nextRepair"])
+        self.request(
+            "daemon/run",
+            dict(task="seed", revision=status["revision"], confirm=True),
+            status=400,
+        )
+        self.assertFalse(self.s.calls["recheck"])
+        self.request(
+            "daemon/run",
+            dict(task="repair", revision=status["revision"], confirm=True),
+        )
+        for _ in range(80):
+            if self.s.calls["recheck"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.s.calls["recheck"], 1)
+        history = self.request("history")["history"]
+        self.assertTrue(any(row["trigger"] == "daemon-repair" for row in history), history)
 
     def test_credentials(self):
         self.launch()

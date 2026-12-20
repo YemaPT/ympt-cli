@@ -1,8 +1,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-pub(super) const EMPTY: &str =
-    "daemon:\n  tasks:\n    seed: {enabled: false, run_on_start: false}\nclients: []\n";
+pub(super) const EMPTY: &str = "daemon:\n  tasks:\n    seed: {enabled: false, run_on_start: false}\n    repair: {enabled: false, run_on_start: false}\nclients: []\n";
 const MAX: u64 = 1024 * 1024;
 pub(super) fn read(path: &Path) -> Result<String> {
     match path.symlink_metadata() {
@@ -288,9 +287,13 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
     }
     match route {
         "POST config/validate" => {
-            return Ok(
-                json!({"ok":true,"scheduled":cfg.daemon.tasks.seed.enabled,"takeover":cfg.clients.iter().any(|c|c.seed.policy.enable_takeover)}),
-            );
+            return Ok(json!({
+                "ok": true,
+                "scheduled": cfg.daemon.tasks.seed.enabled || cfg.daemon.tasks.repair.enabled,
+                "scheduledSeed": cfg.daemon.tasks.seed.enabled,
+                "scheduledRepair": cfg.daemon.tasks.repair.enabled,
+                "takeover": cfg.clients.iter().any(|c| c.seed.policy.enable_takeover)
+            }));
         }
         "POST account" => {
             ensure!(!cfg.yemapt.auth_key.is_empty(), "请填写 API Auth Key");
