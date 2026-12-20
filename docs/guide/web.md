@@ -18,11 +18,15 @@ ympt web --open
 - `ympt web --listen 127.0.0.1:28732` 限制为本机访问。端口冲突时可用 `ympt web -p 28733`（或 `--port 28733`），也可以通过环境变量 `YMPT_WEB_LISTEN` 指定默认监听地址。管理端口独立于入站种子回调的 `daemon.listen`。
 - `ympt daemon` 默认同时启动 Web 管理台和自动巡检（不需要 Web 时加 `ympt daemon --no-web`）。已有配置按原有调度策略运行，**可能立即写入下载器**。新建的 Web 配置默认关闭周期任务和启动时运行。
 
-### 账号与会话
+### 系统配置、账号与会话
 
-管理账号独立于站点和下载器。修改后，用户名、随机盐和密码哈希保存在主目录下的 `web-auth.json`，默认目录为 `~/.ympt`，可用 `--home` 或 `YMPT_HOME` 指定。浏览器会话只保存在页面内存中，最长 12 小时。刷新、退出或服务重启后需重新登录。
+Web 运行参数、会话签名密钥与管理账号保存在主目录下的系统配置文件 `system.yaml`（权限 `0600`，独立于业务配置 `config.yaml`；主目录默认为 `~/.ympt`，可用 `--home` 或 `YMPT_HOME` 指定）。
 
-旧安装若尚未保存管理账号，使用 `admin` 和原 `YMPT_WEB_TOKEN` 或 `web.token` 文件内容登录。保存账号后以新设置为准。忘记密码时，先隔离网络并停止服务，将 `web-auth.json` 移至安全位置，再用 `ympt web --listen 127.0.0.1:28732` 启动并重设密码。旧令牌仍存在时需用它登录。
+- 首次启动时若缺少 `web.session_secret`，会自动生成 32 字节随机十六进制密钥并写入 `system.yaml`。
+- 登录后浏览器会收到 `HttpOnly; SameSite=Strict` 无状态签名 Cookie（HMAC-SHA256），默认有效期 `web.session_ttl_days: 7`（7 天）。刷新页面、新开标签页或重启服务均保持登录；修改用户名、密码或退出登录会立即使当前会话失效。
+- 也可在 `system.yaml` 中设置 `web.listen` 持久化监听地址；优先级为命令行 `-p` / `--listen` > 环境变量 `YMPT_WEB_LISTEN` > `system.yaml` > 默认 `0.0.0.0:28732`。
+
+旧安装若尚未在 `system.yaml` 保存管理账号，使用 `admin` 和原 `YMPT_WEB_TOKEN` 或 `web.token` 文件内容登录。保存账号后以新设置为准。忘记密码时，先隔离网络并停止服务，删除 `system.yaml` 中的 `web.account` 段（或移走 `system.yaml`），再用 `ympt web --listen 127.0.0.1:28732` 启动并重设密码。旧令牌仍存在时需用它登录。
 
 ## 首次配置
 

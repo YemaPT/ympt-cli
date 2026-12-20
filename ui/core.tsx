@@ -18,6 +18,7 @@ export const model: Data = {
   logs: [],
   job: null,
   diagnostics: {},
+  authenticated: false,
   token: "",
   index: 0,
 }
@@ -56,8 +57,11 @@ export async function api(path: string, body?: any, method?: string) {
   const token = model.token
   const r = await fetch("/api/v1/" + path, {
     method: method || (body ? "POST" : "GET"),
+    credentials: "same-origin",
     headers: {
-      ...(token && path !== "login" ? { Authorization: "Bearer " + token } : {}),
+      ...(token && path !== "login" && path !== "session"
+        ? { Authorization: "Bearer " + token }
+        : {}),
       "Content-Type": "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -79,7 +83,13 @@ export async function api(path: string, body?: any, method?: string) {
     text += decoder.decode(value, { stream: true })
   }
   const result = JSON.parse(text + decoder.decode())
-  if (r.status === 401 && path !== "login" && token === model.token) {
+  if (
+    r.status === 401 &&
+    path !== "login" &&
+    path !== "session" &&
+    model.authenticated &&
+    token === model.token
+  ) {
     model.logout()
     say("登录已失效，请重新登录", true)
   }

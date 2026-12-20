@@ -270,7 +270,7 @@ class Web(unittest.TestCase):
         for key in [second, self.token]:
             self.request("config", Authorization="Bearer " + key, status=401)
         self.request("login", initial, status=401)
-        record = self.home / "web-auth.json"
+        record = self.home / "system.yaml"
         self.assertNotIn(new, record.read_text())
         if os.name == "posix":
             self.assertEqual(record.stat().st_mode & 0o077, 0)
@@ -297,11 +297,124 @@ class Web(unittest.TestCase):
         self.request("status")
 
     def test_invalid_credentials_file(self):
-        (self.home / "web-auth.json").write_text("broken")
+        (self.home / "system.yaml").write_text("web: [")
         p = subprocess.run([it.BIN, "web", "--listen", "127.0.0.1:0"],
                            env=self.env, timeout=5, capture_output=True)
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("管理账号文件损坏", p.stderr.decode())
+        self.assertIn("系统配置文件 system.yaml 损坏", p.stderr.decode())
+
+    def test_cookie_session_and_system_config(self):
+        self.launch()
+        sys_file = self.home / "system.yaml"
+        text = sys_file.read_text()
+        self.assertIn("session_secret:", text)
+        self.assertIn("session_ttl_days: 7", text)
+        if os.name == "posix":
+            self.assertEqual(sys_file.stat().st_mode & 0o077, 0)
+
+        # Unauthenticated session check returns 200 {authenticated: false}.
+        req = urllib.request.Request(self.base + "/api/v1/session")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            self.assertEqual(r.status, 200)
+            self.assertFalse(json.loads(r.read().decode())["authenticated"])
+
+        # Login issues an HttpOnly SameSite=Strict cookie valid for 7 days.
+        req = urllib.request.Request(
+            self.base + "/api/v1/login",
+            json.dumps({"username": "admin", "password": "adminadmin"}).encode(),
+            {"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as r:
+            set_cookie = r.headers.get("Set-Cookie", "")
+            self.assertIn("ympt_session=", set_cookie)
+            self.assertIn("HttpOnly", set_cookie)
+            self.assertIn("SameSite=Strict", set_cookie)
+            self.assertIn("Max-Age=604800", set_cookie)
+            self.assertNotIn("Secure", set_cookie)
+            cookie = set_cookie.split(";", 1)[0]
+
+        # Cookie alone authenticates session and API requests without Bearer token.
+        for ep in ("session", "status"):
+            req = urllib.request.Request(
+                self.base + "/api/v1/" + ep, headers={"Cookie": cookie}
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                body = json.loads(r.read().decode())
+                if ep == "session":
+                    self.assertTrue(body["authenticated"])
+                    self.assertEqual(body["username"], "admin")
+
+        # Restarting the server preserves the cookie because session_secret persists in system.yaml.
+        # Also verify web.listen in system.yaml works when --listen is omitted.
+        self.proc.terminate()
+        self.proc.wait(6)
+        sys_file.write_text(text.replace("web:\n", "web:\n  listen: 127.0.0.1:0\n", 1))
+        p = subprocess.Popen(
+            [it.BIN, "web"],
+            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            encoding="utf-8",
+            env=self.env,
+        )
+        try:
+            line = p.stderr.readline()
+            if "默认管理密码" in line:
+                line = p.stderr.readline()
+            self.assertIn("YMPT Web http://127.0.0.1:", line)
+            base2 = line.split()[-1]
+            req = urllib.request.Request(
+                base2 + "/api/v1/session", headers={"Cookie": cookie}
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertTrue(json.loads(r.read().decode())["authenticated"])
+
+            # Changing credentials invalidates old cookies immediately and clears browser cookie.
+            new_pw = secrets.token_hex(16)
+            req = urllib.request.Request(
+                base2 + "/api/v1/credentials",
+                json.dumps(
+                    {
+                        "username": "admin2",
+                        "password": "adminadmin",
+                        "newPassword": new_pw,
+                    }
+                ).encode(),
+                {"Content-Type": "application/json", "Cookie": cookie},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertIn("Max-Age=0", r.headers.get("Set-Cookie", ""))
+
+            req = urllib.request.Request(
+                base2 + "/api/v1/status", headers={"Cookie": cookie}
+            )
+            with self.assertRaises(urllib.error.HTTPError) as err:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(err.exception.code, 401)
+            err.exception.close()
+
+            # Login with new password, then logout clears cookie.
+            req = urllib.request.Request(
+                base2 + "/api/v1/login",
+                json.dumps({"username": "admin2", "password": new_pw}).encode(),
+                {"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                cookie2 = r.headers.get("Set-Cookie", "").split(";", 1)[0]
+            req = urllib.request.Request(
+                base2 + "/api/v1/logout",
+                b"{}",
+                {"Content-Type": "application/json", "Cookie": cookie2},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as r:
+                self.assertIn("Max-Age=0", r.headers.get("Set-Cookie", ""))
+        finally:
+            p.terminate()
+            p.wait(6)
+            p.stderr.close()
 
     def test_network_urls(self):
         env = dict(self.env, YMPT_WEB_TOKEN=secrets.token_hex(32))

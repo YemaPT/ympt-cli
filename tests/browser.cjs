@@ -5,7 +5,8 @@ const { TEST_URL, MOCK_KEY, MOCK_URL, MOCK_PASSWORD } = process.env
 async function test() {
   const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || "chrome" })
   try {
-    const p = await browser.newPage({ viewport: { width: 1200, height: 860 } })
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 860 } })
+    const p = await ctx.newPage()
     const errors = []
     let stream = false
     p.on("pageerror", (e) => errors.push(e.message))
@@ -101,6 +102,21 @@ async function test() {
     await click("登录")
     await see("运行概览")
     assert.equal(await text("修改密码").count(), 0)
+    await p.reload()
+    await see("运行概览")
+    const tab = await ctx.newPage()
+    tab.on("pageerror", (e) => errors.push(e.message))
+    tab.on("response", (r) => {
+      if (r.status() >= 400) errors.push(r.status() + " " + new URL(r.url()).pathname)
+    })
+    await tab.goto(TEST_URL)
+    await tab.getByText("运行概览", { exact: true }).first().waitFor()
+    await tab.close()
+    await click("退出")
+    await click("确认")
+    await p.getByPlaceholder("用户名").waitFor()
+    await p.reload()
+    await p.getByPlaceholder("用户名").waitFor()
     assert(stream)
     assert.deepEqual(errors, [])
   } finally {

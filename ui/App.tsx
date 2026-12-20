@@ -43,8 +43,24 @@ const sections = [
   ["配置", "下载器", "辅种策略", "自动巡检", "消息通知"],
   ["系统", "缓存管理", "运行日志", "系统设置"],
 ]
-const menu = signal(false)
+const menu = signal(false),
+  booting = signal(true)
 m.preview = () => run("preview")
+async function restore() {
+  try {
+    const session = await api("session")
+    if (session.authenticated) {
+      m.authenticated = true
+      m.username = session.username
+      m.defaultPassword = session.defaultPassword
+      await load(true)
+    }
+  } catch {
+    /* Fall back to login form if session check fails. */
+  } finally {
+    booting.set(false)
+  }
+}
 async function load(first = false) {
   const cfg = await api("config")
   configure(cfg)
@@ -65,6 +81,7 @@ async function load(first = false) {
 m.logout = () => {
   generation++
   resetFilters()
+  m.authenticated = false
   m.token = ""
   m.raw = {}
   m.cfg = null
@@ -88,6 +105,7 @@ function login() {
   function submit() {
     act(async () => {
       const session = await api("login", { username, password })
+      m.authenticated = true
       m.token = session.token
       m.username = session.username
       m.defaultPassword = session.defaultPassword
@@ -277,14 +295,15 @@ function confirmDialog(d: any) {
     </Dialog>
   )
 }
-// Events carry invalidations only. Requests still require the bearer token.
+// Events carry invalidations only. Requests still require valid cookie or bearer auth.
 let generation = 0
 async function listen(id: number) {
   try {
     while (id === generation) {
       const response = await fetch("/api/v1/events", {
         signal: AbortSignal.timeout(300000),
-        headers: { Authorization: "Bearer " + m.token },
+        credentials: "same-origin",
+        headers: m.token ? { Authorization: "Bearer " + m.token } : {},
       })
       const reader = (response as any).body?.getReader()
       if (!reader || !response.ok) return
@@ -302,7 +321,7 @@ async function listen(id: number) {
 }
 let polling = false
 async function watch() {
-  if (polling || busy() || page() === "登录") return
+  if (polling || busy() || booting() || page() === "登录") return
   polling = true
   try {
     if (m.job?.state === "running") {
@@ -322,7 +341,7 @@ async function watch() {
       }
     }
   } catch {
-    if (m.token) say("连接中断，请刷新重试", true)
+    if (m.authenticated) say("连接中断，请刷新重试", true)
   } finally {
     polling = false
   }
@@ -331,7 +350,9 @@ function App() {
   setInterval(watch, 2500)
   return (
     <View class="flex-1">
-      {page() === "登录" ? (
+      {booting() ? (
+        <View class="flex-1 bg-slate-100 dark:bg-slate-950" />
+      ) : page() === "登录" ? (
         login()
       ) : (
         <View class="flex-1 flex-row">
@@ -343,4 +364,5 @@ function App() {
     </View>
   )
 }
+void restore()
 mount(App)

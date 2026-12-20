@@ -34,4 +34,4 @@ dist/
 
 /web.token
 *.web.bak
-web-auth.json
+system.yaml

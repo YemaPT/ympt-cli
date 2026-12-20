@@ -466,7 +466,7 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
     #[cfg(feature = "web")]
     match cli.command {
         Command::Web { listen, port, open } => {
-            return web::serve(cli, &home, &path, web_listen(listen, port)?, open, false);
+            return web::serve(cli, &home, &path, listen, port, open, false);
         }
         Command::Daemon {
             no_web: false,
@@ -474,7 +474,7 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
             listen,
             port,
         } => {
-            return web::serve(cli, &home, &path, web_listen(listen, port)?, false, true);
+            return web::serve(cli, &home, &path, listen, port, false, true);
         }
         _ => (),
     }

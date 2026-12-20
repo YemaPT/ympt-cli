@@ -135,11 +135,19 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_owned();
-    if route != "POST login" && !app.auth.authorized(&key, route == "POST logout") {
+    let cookie = headers
+        .get("cookie")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_owned();
+    if route == "GET session" {
+        return app.auth.session_status(&key, &cookie);
+    }
+    if route != "POST login" && !app.auth.authorized(&key, &cookie, route == "POST logout") {
         return error(StatusCode::UNAUTHORIZED, "请重新登录");
     }
     if route == "POST logout" {
-        return Json(json!({"ok":true})).into_response();
+        return app.auth.logout_response(app.secure_cookie());
     }
     if route == "GET events" {
         return monitor::events();
@@ -172,11 +180,15 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     let response = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         match route.as_str() {
-            "POST login" | "POST credentials" => {
-                app.auth
-                    .submit(&app.home, body, route == "POST credentials", &key)
-            }
-            _ if !app.auth.authorized(&key, false) => {
+            "POST login" | "POST credentials" => app.auth.submit(
+                &app.home,
+                body,
+                route == "POST credentials",
+                &key,
+                &cookie,
+                app.secure_cookie(),
+            ),
+            _ if !app.auth.authorized(&key, &cookie, false) => {
                 Ok(error(StatusCode::UNAUTHORIZED, "请重新登录"))
             }
             _ => app.run(&route, body).map(|v| Json(v).into_response()),
@@ -198,6 +210,11 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     }
 }
 impl App {
+    fn secure_cookie(&self) -> bool {
+        self.origin
+            .as_deref()
+            .is_some_and(|o| o.starts_with("https://"))
+    }
     fn run(self: &Arc<Self>, route: &str, body: Value) -> Result<Value> {
         match route {
             "GET config" => settings::view(self),
@@ -366,11 +383,13 @@ pub fn serve(
     cli: &Cli,
     home: &Path,
     path: &Path,
-    addr: SocketAddr,
+    listen: Option<SocketAddr>,
+    port: Option<u16>,
     open: bool,
     daemon: bool,
 ) -> Result<()> {
     let auth = auth::Auth::load(home)?;
+    let addr = web_listen(listen.or(auth.listen()), port)?;
     let socket = std::net::TcpListener::bind(addr).context("管理端口监听失败")?;
     let addr = socket.local_addr()?;
     socket.set_nonblocking(true)?;
