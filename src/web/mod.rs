@@ -20,7 +20,9 @@ mod jobs;
 mod monitor;
 mod settings;
 pub use jobs::progress;
-pub use monitor::{changed, reload_failed, schedule, take_reload, wait};
+pub use monitor::{
+    changed, drain_callbacks, reload_failed, schedule, set_callback, take_reload, wait,
+};
 pub(crate) use settings::revision;
 
 type Assets = HashMap<String, Bytes>;
@@ -68,6 +70,73 @@ fn asset(files: &Assets, path: &str) -> Response {
 }
 fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
+}
+fn parse_query_param(query: &str, name: &str) -> Option<String> {
+    reqwest::Url::parse(&format!("http://localhost/?{query}"))
+        .ok()?
+        .query_pairs()
+        .find_map(|(k, v)| (k == name).then(|| v.into_owned()))
+}
+async fn handle_webhook(app: Arc<App>, req: Request) -> Response {
+    use subtle::ConstantTimeEq;
+    if !matches!(req.method().as_str(), "POST" | "GET") {
+        return error(StatusCode::METHOD_NOT_ALLOWED, "仅支持 POST 或 GET");
+    }
+    if !app.daemon {
+        return error(StatusCode::NOT_FOUND, "请使用 ympt daemon 启动事件回调");
+    }
+    let Some(required_token) = monitor::callback_config() else {
+        return error(StatusCode::NOT_FOUND, "下载器事件回调未开启");
+    };
+    let query = req.uri().query().unwrap_or("").to_owned();
+    if let Some(expected) = required_token {
+        let header_ok = req
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .is_some_and(|t| bool::from(t.as_bytes().ct_eq(expected.as_bytes())));
+        let query_ok = parse_query_param(&query, "token")
+            .is_some_and(|t| bool::from(t.as_bytes().ct_eq(expected.as_bytes())));
+        if !header_ok && !query_ok {
+            return error(StatusCode::UNAUTHORIZED, "回调令牌无效");
+        }
+    }
+    let mut hash = parse_query_param(&query, "info_hash");
+    if hash.is_none() && req.method() == "POST" {
+        let Ok(Ok(bytes)) =
+            tokio::time::timeout(Duration::from_secs(2), to_bytes(req.into_body(), 512)).await
+        else {
+            return error(StatusCode::PAYLOAD_TOO_LARGE, "请求超时或超过 512 字节");
+        };
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            hash = v["info_hash"].as_str().map(String::from);
+        } else if let Ok(text) = std::str::from_utf8(&bytes) {
+            let trimmed = text.trim();
+            if domain::valid_hash(trimmed) {
+                hash = Some(trimmed.to_owned());
+            } else {
+                hash = parse_query_param(trimmed, "info_hash");
+            }
+        }
+    }
+    let Some(hash) = hash
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| domain::valid_hash(h))
+    else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "无效 info_hash，需要 40 位十六进制哈希",
+        );
+    };
+    let status = monitor::push_callback(hash.clone());
+    match status {
+        StatusCode::ACCEPTED => {
+            (status, Json(json!({"accepted": true, "info_hash": hash}))).into_response()
+        }
+        StatusCode::TOO_MANY_REQUESTS => error(status, "请求过于频繁"),
+        _ => error(status, "回调队列已满"),
+    }
 }
 
 async fn dispatch(
@@ -167,6 +236,9 @@ async fn handle(
         );
     }
     let path = req.uri().path();
+    if path == "/api/webhook" {
+        return handle_webhook(app, req).await;
+    }
     let Some(endpoint) = path.strip_prefix("/api/v1/") else {
         return if req.method() == "GET" {
             asset(&app.assets, path)

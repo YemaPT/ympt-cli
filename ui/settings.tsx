@@ -1,4 +1,4 @@
-import { View, Text } from "nsh"
+import { View, Text, Clipboard } from "nsh"
 import { Input } from "nsh/base"
 import {
   model as m,
@@ -104,8 +104,9 @@ const labels: Data = {
   notify_on: "通知条件",
   notify_format: "通知渠道",
   chat_id: "Telegram Chat ID",
-  listen: "回调监听地址",
-  token: "回调令牌",
+  callback_enabled: "启用下载器事件回调",
+  listen: "独立回调监听地址",
+  token: "回调令牌（可选）",
   backend: "存储方式",
   max_size_mb: "容量上限 (MB)",
   max_entries: "最大条数",
@@ -186,6 +187,7 @@ const extra: Data = {
   remove_at_ratio: false,
   channel: "stable",
   proxy_mode: "system",
+  callback_enabled: false,
 }
 const hints: Data = {
   auth_key: "只填密钥，不带 Bearer",
@@ -803,82 +805,196 @@ export function settings(name: string) {
   if (name === "自动巡检") {
     const nextSeed = m.state.nextSeed ?? m.state.next ?? 0
     const nextRepair = m.state.nextRepair ?? 0
+    const stab = m.schedulerTab || "seed"
+    const stabs: [string, string][] = [
+      ["seed", "定时辅种"],
+      ["repair", "定时修复"],
+      ["callback", "下载器事件回调"],
+    ]
+    const origin = (globalThis as any).location?.origin || "http://127.0.0.1:28732"
+    const webhookUrl = origin + "/api/webhook"
+    const cbClient = m.callbackClient || "qbittorrent"
+    const cbExamples: Record<string, { label: string; guide: string; code: string }> = {
+      qbittorrent: {
+        label: "qBittorrent",
+        guide: "打开 qBittorrent → 设置 → 下载 → 勾选「Torrent 完成时运行外部程序」，填入下方命令：",
+        code: `curl -fsS --max-time 5 -X POST "${webhookUrl}?info_hash=%I"`,
+      },
+      transmission: {
+        label: "Transmission",
+        guide:
+          '在 settings.json 中开启 "script-torrent-done-enabled": true 并指向可执行脚本（chmod +x），脚本内容如下：',
+        code: `#!/bin/sh\ncurl -fsS --max-time 5 -X POST "${webhookUrl}?info_hash=$TR_TORRENT_HASH"`,
+      },
+      deluge: {
+        label: "Deluge",
+        guide:
+          "启用 Execute 插件，在「Torrent Complete」事件中添加可执行脚本（第 1 个参数 $1 即为 info_hash）：",
+        code: `#!/bin/sh\ncurl -fsS --max-time 5 -X POST "${webhookUrl}?info_hash=$1"`,
+      },
+      rtorrent: {
+        label: "rTorrent",
+        guide: "在 ~/.rtorrent.rc 中添加以下规则并重启 rTorrent：",
+        code: `method.set_key = event.download.finished,ympt_hook,"execute.nothrow.bg=curl,-fsS,--max-time,5,-X,POST,\\"${webhookUrl}?info_hash=$d.hash=\\""`,
+      },
+    }
+    const activeExample = cbExamples[cbClient] || cbExamples.qbittorrent
+    const copyText = (text: string) =>
+      act(async () => {
+        const result = await Clipboard.writeText(text)
+        say(result === "failed" ? "无法访问剪贴板" : "已复制到剪贴板", result === "failed")
+      })
     return (
       <View class="gap-4">
-        <View class={panel}>
-          {heading(
-            "定时辅种 (seed)",
-            "按计划扫描下载器并自动跨站辅种或接管。使用 ympt daemon 启动调度，开启后会自动写入下载器。",
-          )}
-          {m.state.daemon === "active" && nextSeed > 0 ? (
-            <Text class="text-sm text-teal-700 dark:text-teal-400">
-              {tf("下次辅种  {0}", date(nextSeed))}
-            </Text>
-          ) : null}
-          {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
-          <View class={row}>
-            {button("先预演", () => m.preview("preview"))}
-            {m.state.daemon === "active" && nextSeed > 0
-              ? button(
-                  "立即执行辅种",
-                  () =>
-                    ask(
-                      "立即执行辅种",
-                      "按已生效的策略执行整轮辅种任务，可能自动添加或接管种子。未保存的修改不参与本轮。",
-                      async () => {
-                        await api("daemon/run", {
-                          task: "seed",
-                          confirm: true,
-                          revision: m.cfg.revision,
-                        })
-                        say("已提交辅种巡检，请在执行记录查看结果")
-                      },
-                      "开始辅种",
-                    ),
-                  "primary",
-                )
-              : null}
+        <View class="flex-row flex-wrap gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+          {stabs.map(([id, label]) => (
+            <View
+              role="button"
+              accessibilityLabel={t(label)}
+              onPress={() => {
+                m.schedulerTab = id
+                refresh()
+              }}
+              class={
+                "px-4 py-2 rounded-lg cursor-pointer " +
+                (stab === id
+                  ? "bg-teal-700"
+                  : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700")
+              }
+            >
+              <Text class={"text-sm font-semibold " + (stab === id ? "text-white" : ink)}>
+                {t(label)}
+              </Text>
+            </View>
+          ))}
+        </View>
+        {stab === "seed" ? (
+          <View class={panel}>
+            {heading(
+              "定时辅种 (seed)",
+              "按计划扫描下载器并自动跨站辅种或接管。使用 ympt daemon 启动调度，开启后会自动写入下载器。",
+            )}
+            {m.state.daemon === "active" && nextSeed > 0 ? (
+              <Text class="text-sm text-teal-700 dark:text-teal-400">
+                {tf("下次辅种  {0}", date(nextSeed))}
+              </Text>
+            ) : null}
+            {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
+            <View class={row}>
+              {button("先预演", () => m.preview("preview"))}
+              {m.state.daemon === "active" && nextSeed > 0
+                ? button(
+                    "立即执行辅种",
+                    () =>
+                      ask(
+                        "立即执行辅种",
+                        "按已生效的策略执行整轮辅种任务，可能自动添加或接管种子。未保存的修改不参与本轮。",
+                        async () => {
+                          await api("daemon/run", {
+                            task: "seed",
+                            confirm: true,
+                            revision: m.cfg.revision,
+                          })
+                          say("已提交辅种巡检，请在执行记录查看结果")
+                        },
+                        "开始辅种",
+                      ),
+                    "primary",
+                  )
+                : null}
+            </View>
           </View>
-        </View>
-        <View class={panel}>
-          {heading(
-            "定时修复 (repair)",
-            "定期扫描缺失文件的辅种任务，移除失效辅种（保留文件）并触发原种校验，与定时辅种独立配置。",
-          )}
-          {m.state.daemon === "active" && nextRepair > 0 ? (
-            <Text class="text-sm text-teal-700 dark:text-teal-400">
-              {tf("下次修复  {0}", date(nextRepair))}
-            </Text>
-          ) : null}
-          {fields("daemon.tasks.repair", "enabled interval jitter run_on_start")}
-          <View class={row}>
-            {button("预演修复", () => m.preview("repair"))}
-            {m.state.daemon === "active" && nextRepair > 0
-              ? button(
-                  "立即执行修复",
-                  () =>
-                    ask(
-                      "立即执行修复",
-                      "按已生效的配置执行整轮修复任务，会移除缺失文件的辅种任务（保留文件）并请求原种校验。",
-                      async () => {
-                        await api("daemon/run", {
-                          task: "repair",
-                          confirm: true,
-                          revision: m.cfg.revision,
-                        })
-                        say("已提交修复巡检，请在执行记录查看结果")
-                      },
-                      "开始修复",
-                    ),
-                  "primary",
-                )
-              : null}
+        ) : stab === "repair" ? (
+          <View class={panel}>
+            {heading(
+              "定时修复 (repair)",
+              "定期扫描缺失文件的辅种任务，移除失效辅种（保留文件）并触发原种校验，与定时辅种独立配置。",
+            )}
+            {m.state.daemon === "active" && nextRepair > 0 ? (
+              <Text class="text-sm text-teal-700 dark:text-teal-400">
+                {tf("下次修复  {0}", date(nextRepair))}
+              </Text>
+            ) : null}
+            {fields("daemon.tasks.repair", "enabled interval jitter run_on_start")}
+            <View class={row}>
+              {button("预演修复", () => m.preview("repair"))}
+              {m.state.daemon === "active" && nextRepair > 0
+                ? button(
+                    "立即执行修复",
+                    () =>
+                      ask(
+                        "立即执行修复",
+                        "按已生效的配置执行整轮修复任务，会移除缺失文件的辅种任务（保留文件）并请求原种校验。",
+                        async () => {
+                          await api("daemon/run", {
+                            task: "repair",
+                            confirm: true,
+                            revision: m.cfg.revision,
+                          })
+                          say("已提交修复巡检，请在执行记录查看结果")
+                        },
+                        "开始修复",
+                      ),
+                    "primary",
+                  )
+                : null}
+            </View>
           </View>
-        </View>
-        <View class={panel}>
-          {heading("下载器事件回调", "暂停周期任务不影响已配置的实时回调。")}
-          {fields("daemon", "listen token")}
-        </View>
+        ) : (
+          <View class="gap-4">
+            <View class={panel}>
+              {heading(
+                "下载器事件回调",
+                "下载器完种后立刻推送 info_hash 给 ympt，秒级触发跨站辅种，无需等待定时巡检。",
+              )}
+              {field("daemon.callback_enabled")}
+              <View class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 p-3.5 gap-2">
+                <View class={row}>
+                  <Text class={"text-sm font-medium flex-1 " + ink}>{t("通用回调地址")}</Text>
+                  {button("复制地址", () => copyText(webhookUrl))}
+                </View>
+                <Text class="text-xs font-mono text-teal-700 dark:text-teal-400">
+                  {webhookUrl}
+                </Text>
+                <Text class={muted}>
+                  {t(
+                    "开启并保存后在 ympt daemon 模式下自动生效，默认无需令牌。支持 POST/GET ?info_hash=<哈希> 或 POST JSON {\"info_hash\":\"<哈希>\"}。",
+                  )}
+                </Text>
+                <Text class={muted}>
+                  {t(
+                    "如果下载器在另一台主机或独立容器，请将地址中的 127.0.0.1 替换为下载器可访问的宿主机或容器地址。",
+                  )}
+                </Text>
+              </View>
+            </View>
+            <View class={panel}>
+              {heading("下载器配置示例", "选择你使用的下载器，复制对应示例即可接入。")}
+              <View class="flex-row flex-wrap gap-2">
+                {Object.entries(cbExamples).map(([id, item]) =>
+                  button(
+                    item.label,
+                    () => {
+                      m.callbackClient = id
+                      refresh()
+                    },
+                    cbClient === id ? "primary" : "plain",
+                  ),
+                )}
+              </View>
+              <Text class={"text-sm " + ink}>{t(activeExample.guide)}</Text>
+              <View class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-900 dark:bg-slate-950 p-3.5 gap-2">
+                <Text class="text-xs font-mono text-slate-100">{activeExample.code}</Text>
+              </View>
+              <View class={row}>
+                {button("复制示例命令", () => copyText(activeExample.code), "primary")}
+              </View>
+            </View>
+            <View class={panel}>
+              {fold("高级设置（独立端口与令牌，可选）", () => fields("daemon", "listen token"))}
+            </View>
+          </View>
+        )}
       </View>
     )
   }

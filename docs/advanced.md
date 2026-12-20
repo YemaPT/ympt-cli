@@ -33,10 +33,23 @@ clients:
 
 ```yaml
 daemon:
-  listen: "127.0.0.1:9321"
-  token: "${YMPT_HOOK_TOKEN}"
+  callback_enabled: true
 yemapt:
   tracker_domains: [tracker.example.org]
+```
+
+在 `ympt daemon` 默认模式（启用 Web 端口 `28732`）下，只需设置 `daemon.callback_enabled: true`（或在 Web 管理台「自动巡检 → 下载器事件回调」中开启），即可直接使用通用回调路径 `/api/webhook`，默认无需配置令牌：
+
+```sh
+curl -fsS --max-time 5 -X POST "http://127.0.0.1:28732/api/webhook?info_hash=$INFO_HASH"
+```
+
+也支持 `POST /api/webhook` JSON 请求体 `{"info_hash":"..."}`。若需额外保护，可选填 `daemon.token`（传入 `Authorization: Bearer <token>` 或 `?token=<token>`）；若在 `--no-web` 模式下使用独立回调端口，可继续同时配置 `daemon.listen` 和 `daemon.token`：
+
+```yaml
+daemon:
+  listen: "127.0.0.1:9321"
+  token: "${YMPT_HOOK_TOKEN}"
 ```
 
 令牌用独立的随机值，如 `openssl rand -hex 32`，勿复用站点密钥。监听地址和令牌一起配置才可接收回调。跨容器可改用 `0.0.0.0:9321` 并限制到私有 Docker 网络，不向公网映射端口。跨主机使用 HTTPS 反向代理。以下请求中的 `INFO_HASH` 取自已完种任务。

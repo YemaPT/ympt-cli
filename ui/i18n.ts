@@ -381,7 +381,32 @@ const EN: Record<string, string> = {
   通知条件: "Notify On",
   通知渠道: "Notify Format",
   回调监听地址: "Callback Listen Addr",
+  独立回调监听地址: "Standalone Callback Addr",
   回调令牌: "Callback Token",
+  "回调令牌（可选）": "Callback Token (Optional)",
+  启用下载器事件回调: "Enable Downloader Webhook Callback",
+  通用回调地址: "Webhook Endpoint",
+  复制地址: "Copy URL",
+  已复制到剪贴板: "Copied to clipboard",
+  "下载器完种后立刻推送 info_hash 给 ympt，秒级触发跨站辅种，无需等待定时巡检。":
+    "Push info_hash to ympt when a torrent completes to trigger immediate cross-seeding without waiting for the schedule.",
+  "开启并保存后在 ympt daemon 模式下自动生效，默认无需令牌。支持 POST/GET ?info_hash=<哈希> 或 POST JSON {\"info_hash\":\"<哈希>\"}。":
+    "Active automatically in ympt daemon mode once enabled; no token required by default. Accepts POST/GET ?info_hash=<hash> or POST JSON {\"info_hash\":\"<hash>\"}.",
+  "如果下载器在另一台主机或独立容器，请将地址中的 127.0.0.1 替换为下载器可访问的宿主机或容器地址。":
+    "If the downloader runs on another host or container, replace 127.0.0.1 with an address reachable from the downloader.",
+  下载器配置示例: "Downloader Setup Examples",
+  "选择你使用的下载器，复制对应示例即可接入。":
+    "Pick your downloader below and copy the ready-to-use example.",
+  "打开 qBittorrent → 设置 → 下载 → 勾选「Torrent 完成时运行外部程序」，填入下方命令：":
+    "In qBittorrent → Settings → Downloads → enable 'Run external program on torrent finished' and paste:",
+  '在 settings.json 中开启 "script-torrent-done-enabled": true 并指向可执行脚本（chmod +x），脚本内容如下：':
+    'In settings.json set "script-torrent-done-enabled": true and point "script-torrent-done-filename" to an executable script (chmod +x):',
+  "启用 Execute 插件，在「Torrent Complete」事件中添加可执行脚本（第 1 个参数 $1 即为 info_hash）：":
+    "Enable the Execute plugin and attach an executable script to the 'Torrent Complete' event ($1 is info_hash):",
+  "在 ~/.rtorrent.rc 中添加以下规则并重启 rTorrent：":
+    "Add the following line to ~/.rtorrent.rc and restart rTorrent:",
+  复制示例命令: "Copy Example",
+  "高级设置（独立端口与令牌，可选）": "Advanced (Standalone Port & Optional Token)",
   存储方式: "Backend",
   "容量上限 (MB)": "Max Size (MB)",
   最大条数: "Max Entries",

@@ -307,6 +307,88 @@ class Web(unittest.TestCase):
         history = self.request("history")["history"]
         self.assertTrue(any(row["trigger"] == "daemon-repair" for row in history), history)
 
+    def test_web_webhook_callback(self):
+        self.cfg["daemon"] = {
+            "callback_enabled": False,
+            "tasks": {"seed": {"enabled": False, "run_on_start": False}},
+        }
+        self.write()
+        self.launch(daemon=True)
+        for _ in range(80):
+            if self.request("status")["daemon"] == "active":
+                break
+            time.sleep(0.05)
+
+        def call_hook(path, data=None, headers=None, method="POST"):
+            req = urllib.request.Request(
+                f"{self.base}{path}",
+                data=data,
+                headers=headers or {},
+                method=method,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=4) as res:
+                    return res.status, json.loads(res.read())
+            except urllib.error.HTTPError as err:
+                body = json.loads(err.read())
+                err.close()
+                return err.code, body
+
+        # Disabled by default -> 404.
+        code, _ = call_hook(f"/api/webhook?info_hash={it.H}")
+        self.assertEqual(code, 404)
+
+        # Enable callback via config PATCH -> hot-reloads immediately, no token needed.
+        cfg = self.request("config")
+        cfg["raw"]["daemon"]["callback_enabled"] = True
+        cfg["confirm"] = True
+        self.request("config", cfg, "PATCH")
+        for _ in range(80):
+            if self.request("status")["daemon"] == "active":
+                code, _ = call_hook("/api/webhook?info_hash=bad")
+                if code == 400:
+                    break
+            time.sleep(0.05)
+        self.assertEqual(code, 400)
+
+        code, body = call_hook(f"/api/webhook?info_hash={it.H}")
+        self.assertEqual(code, 202, body)
+        self.assertEqual(body["info_hash"], it.H)
+        for _ in range(80):
+            if self.s.calls["add"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.s.calls["add"], 1)
+
+        # JSON body works too.
+        code, _ = call_hook(
+            "/api/webhook",
+            data=json.dumps({"info_hash": it.H}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(code, 202)
+
+        # Optional token restricts access when configured.
+        tok = secrets.token_hex(16)
+        cfg = self.request("config")
+        cfg["raw"]["daemon"]["token"] = tok
+        cfg["confirm"] = True
+        self.request("config", cfg, "PATCH")
+        for _ in range(80):
+            if self.request("status")["daemon"] == "active":
+                code, _ = call_hook(f"/api/webhook?info_hash={it.H}")
+                if code == 401:
+                    break
+            time.sleep(0.05)
+        self.assertEqual(code, 401)
+        code, _ = call_hook(f"/api/webhook?info_hash={it.H}&token={tok}")
+        self.assertEqual(code, 202)
+        code, _ = call_hook(
+            f"/api/webhook?info_hash={it.H}",
+            headers={"Authorization": "Bearer " + tok},
+        )
+        self.assertEqual(code, 202)
+
     def test_credentials(self):
         self.launch()
         lan = "192.168.1.10:28732"

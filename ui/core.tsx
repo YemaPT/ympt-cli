@@ -37,6 +37,8 @@ export const model: Data = {
   token: "",
   index: 0,
   settingsTab: "web",
+  schedulerTab: "seed",
+  callbackClient: "qbittorrent",
 }
 export const small = () => windowSize().width < 760
 export const refresh = () => tick.update((n) => n + 1)

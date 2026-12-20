@@ -66,6 +66,7 @@ seed:
     max_add_per_run: 0
     add_interval: 200ms
 daemon:
+  callback_enabled: false
   notify_proxy: null
   notify_on: changes
   notify_format: json

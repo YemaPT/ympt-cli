@@ -218,6 +218,8 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
             }
         };
         let hooks = crate::hook::Hooks::open(&cfg.daemon, listener.as_ref())?;
+        #[cfg(feature = "web")]
+        crate::web::set_callback(cfg.daemon.callback_enabled, cfg.daemon.token.clone());
         fs::write(&marker, pid.to_string_lossy().as_bytes())?;
         log("info", "配置验证通过，开始调度");
         let seed_task = &cfg.daemon.tasks.seed;
@@ -247,10 +249,16 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
         let revision = managed.then(|| crate::web::revision(&last));
         let mut queued = Vec::new();
         while !STOP.load(Ordering::Relaxed) {
-            if queued.is_empty()
-                && let Some(h) = &hooks
-            {
-                queued = h.drain()
+            if queued.is_empty() {
+                if let Some(h) = &hooks {
+                    queued.extend(h.drain());
+                }
+                #[cfg(feature = "web")]
+                queued.extend(crate::web::drain_callbacks());
+                if queued.len() > 1 {
+                    queued.sort_unstable();
+                    queued.dedup();
+                }
             }
             #[cfg(feature = "web")]
             if let Some(rev) = &revision {
@@ -359,6 +367,8 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
             }
         }
     }
+    #[cfg(feature = "web")]
+    crate::web::set_callback(false, None);
     let _ = fs::remove_file(marker);
     drop(guard);
     log("info", "已停止调度");

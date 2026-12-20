@@ -391,6 +391,9 @@ pub struct Policy {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Daemon {
+    #[serde(default)]
+    #[cfg_attr(not(feature = "web"), allow(dead_code))]
+    pub callback_enabled: bool,
     pub listen: Option<std::net::SocketAddr>,
     pub token: Option<String>,
     #[serde(default)]
@@ -503,6 +506,7 @@ fn env_value(key: &str, value: String) -> Value {
             | "first_last_piece_prio"
             | "remove_at_ratio"
             | "run_on_start"
+            | "callback_enabled"
             | "allow_prerelease"
             | "file_enabled"
     ) && let Ok(v @ (Value::Bool(_) | Value::Number(_))) = serde_json::from_str(&value)
@@ -778,15 +782,17 @@ impl Config {
                 && !s.auth_key.contains(['\n', '\r', ';']),
             "yemapt.auth_key 仅填 API Auth Key 原值，去掉 Bearer、空白或 Cookie"
         );
+        if let Some(token) = &cfg.daemon.token {
+            ensure!(
+                (24..=256).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic()),
+                "daemon.token 需要 24..256 字节的随机令牌"
+            );
+        }
         if let Some(addr) = cfg.daemon.listen {
             ensure!(addr.port() != 0, "daemon.listen 必须指定非零端口");
             ensure!(
-                cfg.daemon
-                    .token
-                    .as_ref()
-                    .is_some_and(|t| (24..=256).contains(&t.len())
-                        && t.bytes().all(|b| b.is_ascii_graphic())),
-                "daemon.token 需要 24..256 字节的随机令牌"
+                cfg.daemon.token.is_some(),
+                "daemon.listen 需要同时配置 daemon.token"
             );
         }
         if matches!(cfg.daemon.notify_format, NotifyFormat::Telegram) {

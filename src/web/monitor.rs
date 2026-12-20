@@ -13,6 +13,53 @@ static DUE_REPAIR: AtomicI64 = AtomicI64::new(0);
 static LOADED: Mutex<String> = Mutex::new(String::new());
 static FAILED: Mutex<String> = Mutex::new(String::new());
 static REQUEST: Mutex<Option<(String, String)>> = Mutex::new(None);
+static CALLBACK_CFG: Mutex<Option<Option<String>>> = Mutex::new(None);
+static CALLBACK_QUEUE: LazyLock<Mutex<CallbackQueue>> = LazyLock::new(|| {
+    Mutex::new(CallbackQueue {
+        pending: std::collections::BTreeSet::new(),
+        window: Instant::now(),
+        requests: 0,
+    })
+});
+struct CallbackQueue {
+    pending: std::collections::BTreeSet<String>,
+    window: Instant,
+    requests: usize,
+}
+pub fn set_callback(enabled: bool, token: Option<String>) {
+    if let Ok(mut cfg) = CALLBACK_CFG.lock() {
+        *cfg = enabled.then_some(token);
+    }
+}
+pub(super) fn callback_config() -> Option<Option<String>> {
+    CALLBACK_CFG.lock().ok().and_then(|c| c.clone())
+}
+pub(super) fn push_callback(hash: String) -> axum::http::StatusCode {
+    let Ok(mut q) = CALLBACK_QUEUE.lock() else {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    };
+    if q.window.elapsed() >= Duration::from_secs(1) {
+        q.requests = 0;
+        q.window = Instant::now();
+    }
+    if q.requests >= 64 {
+        return axum::http::StatusCode::TOO_MANY_REQUESTS;
+    }
+    q.requests += 1;
+    if q.pending.len() >= 2048 && !q.pending.contains(&hash) {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE;
+    }
+    q.pending.insert(hash);
+    drop(q);
+    wake();
+    axum::http::StatusCode::ACCEPTED
+}
+pub fn drain_callbacks() -> Vec<String> {
+    CALLBACK_QUEUE
+        .lock()
+        .map(|mut q| std::mem::take(&mut q.pending).into_iter().collect())
+        .unwrap_or_default()
+}
 static RELOAD: AtomicBool = AtomicBool::new(false);
 static WOKEN: AtomicBool = AtomicBool::new(false);
 static WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
