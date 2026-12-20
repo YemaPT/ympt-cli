@@ -34,7 +34,10 @@ import {
   row,
   save,
   say,
+  setLocale,
   small,
+  t,
+  tf,
 } from "./core"
 import { content, poll, run, update, resetFilters } from "./tasks"
 
@@ -49,6 +52,7 @@ m.preview = () => run("preview")
 async function restore() {
   try {
     const session = await api("session")
+    setLocale(session.language)
     if (session.authenticated) {
       m.authenticated = true
       m.username = session.username
@@ -64,6 +68,9 @@ async function restore() {
 async function load(first = false) {
   const cfg = await api("config")
   configure(cfg)
+  m.system = await api("system")
+  m.systemDraft = null
+  setLocale(m.system.language)
   m.state = await api("status")
   m.job = (await api("jobs")).job
   if (!cfg.warning)
@@ -73,6 +80,7 @@ async function load(first = false) {
       say("数据库暂时不可用，请检查缓存设置", true)
     }
   if (first) {
+    if (cfg.broken) m.settingsTab = "more"
     page.set(cfg.broken ? "系统设置" : cfg.new ? "首次设置" : "运行概览")
     void listen(++generation)
   }
@@ -105,6 +113,7 @@ function login() {
   function submit() {
     act(async () => {
       const session = await api("login", { username, password })
+      setLocale(session.language)
       m.authenticated = true
       m.token = session.token
       m.username = session.username
@@ -122,15 +131,15 @@ function login() {
         {heading("登录管理台", "使用此设备的管理账号登录。")}
         <Input
           class={input}
-          placeholder="用户名"
-          accessibilityLabel="用户名"
+          placeholder={t("用户名")}
+          accessibilityLabel={t("用户名")}
           onChange={(e) => (username = e.value)}
         />
         <Input
           class={input}
           masked
-          placeholder="密码"
-          accessibilityLabel="密码"
+          placeholder={t("密码")}
+          accessibilityLabel={t("密码")}
           autoComplete="off"
           onChange={(e) => (password = e.value)}
           onSubmit={submit}
@@ -145,7 +154,7 @@ function feedback() {
   return (
     <View>
       {busy() ? (
-        <Text class={muted}>正在处理…</Text>
+        <Text class={muted}>{t("正在处理…")}</Text>
       ) : notice() ? (
         <Text class={alert() ? "text-rose-600" : "text-teal-600"}>{notice()}</Text>
       ) : null}
@@ -173,7 +182,7 @@ function navigation() {
         </View>
         {sections.map(([group, ...items]) => (
           <View class="gap-1 mb-3">
-            <Text class="text-slate-400 px-3 text-xs mb-1">{group}</Text>
+            <Text class="text-slate-400 px-3 text-xs mb-1">{t(group)}</Text>
             {items.map((n) => (
               <View
                 role="button"
@@ -183,14 +192,14 @@ function navigation() {
                 }
               >
                 <Text class={page() === n ? "text-white font-semibold" : "text-slate-200"}>
-                  {n}
+                  {t(n)}
                 </Text>
               </View>
             ))}
           </View>
         ))}
         <View role="button" class="p-3" onPress={() => go("首次设置")}>
-          <Text class="text-teal-300">设置向导 ↗</Text>
+          <Text class="text-teal-300">{t("设置向导 ↗")}</Text>
         </View>
         <Text class="px-3 text-xs text-slate-400">v{m.state.version} · Native Shell</Text>
       </View>
@@ -211,7 +220,7 @@ function workspace() {
       <View class="border-b border-slate-200 dark:border-slate-800 px-4 py-3 gap-1 bg-white dark:bg-slate-900">
         <View class={row}>
           {small() ? button("☰", () => menu.set(true)) : null}
-          <Text class={"font-bold flex-1 text-lg " + ink}>{page()}</Text>
+          <Text class={"font-bold flex-1 text-lg " + ink}>{t(page())}</Text>
           {button(colorScheme() === "dark" ? "浅色" : "深色", () =>
             setColorScheme(colorScheme() === "dark" ? "light" : "dark"),
           )}
@@ -228,14 +237,17 @@ function workspace() {
         </View>
         {m.defaultPassword ? (
           <View class={row}>
-            <Text class="text-amber-700 dark:text-amber-400">正在使用默认密码</Text>
-            {button("修改密码", () => go("系统设置"))}
+            <Text class="text-amber-700 dark:text-amber-400">{t("正在使用默认密码")}</Text>
+            {button("修改密码", () => {
+              m.settingsTab = "web"
+              go("系统设置")
+            })}
           </View>
         ) : null}
         {feedback()}
         {dirty() ? (
           <View class={row}>
-            <Text class={"flex-1 " + muted}>有未保存的修改</Text>
+            <Text class={"flex-1 " + muted}>{t("有未保存的修改")}</Text>
             {button("放弃", reload)}
             {button("检查并保存", () => save(), "primary")}
           </View>
@@ -255,14 +267,14 @@ function workspace() {
             )}
             {render(() =>
               m.cfg.overrides.length ? (
-                <Text class={muted}>环境变量优先于文件 · {m.cfg.overrides.join(", ")}</Text>
+                <Text class={muted}>{tf("环境变量优先于文件 · {0}", m.cfg.overrides.join(", "))}</Text>
               ) : null,
             )}
             {render(() =>
               m.state.daemon === "reloading" ? (
-                <Text class="text-teal-700 dark:text-teal-400">正在验证并加载新配置…</Text>
+                <Text class="text-teal-700 dark:text-teal-400">{t("正在验证并加载新配置…")}</Text>
               ) : m.state.daemon === "pending" ? (
-                <Text class="text-amber-600">新配置未通过在线检查，正在使用上次有效配置。</Text>
+                <Text class="text-amber-600">{t("新配置未通过在线检查，正在使用上次有效配置。")}</Text>
               ) : null,
             )}
             {render(() => content(page()))}

@@ -24,6 +24,9 @@ import {
   row,
   save,
   say,
+  setLocale,
+  t,
+  tf,
   toggle,
 } from "./core"
 
@@ -202,9 +205,10 @@ function field(path: string) {
         : "local"
       : fallback) ??
     ""
-  const title = labels[key] || key
+  const title = t(labels[key] || key)
   const masked = secret.has(key)
   const retained = own?.$keep
+  const maskPreview = typeof own?.$mask === "string" ? own.$mask : ""
   const defaultValue =
     retained || (!own && own !== 0 && ["expected_user_id", "port"].includes(key))
       ? ""
@@ -214,8 +218,9 @@ function field(path: string) {
           ? JSON.stringify(val)
           : String(val)
   function edit(value: string) {
-    if (masked && !value && get(path, m.cfg.raw)?.$keep) {
-      put(path, { $keep: true }, false)
+    const saved = get(path, m.cfg.raw)
+    if (masked && !value && saved?.$keep) {
+      put(path, saved, false)
       return
     }
     if (key === "headers") {
@@ -273,11 +278,16 @@ function field(path: string) {
     <View class="gap-2">
       <View class={row}>
         <Text class={"text-sm font-medium " + ink}>{title}</Text>
-        {custom && own === undefined ? <Text class={muted}>继承全局</Text> : null}
+        {maskPreview ? (
+          <Text class="text-xs font-mono text-teal-700 dark:text-teal-400">
+            {tf("当前：{0}", maskPreview)}
+          </Text>
+        ) : null}
+        {custom && own === undefined ? <Text class={muted}>{t("继承全局")}</Text> : null}
         {own !== undefined && !["id", "type", "url"].includes(key) ? (
           <View role="button" onPress={() => put(path, undefined)}>
             <Text class="text-xs text-teal-600">
-              {custom ? "恢复继承" : masked ? "清除" : "重置"}
+              {t(custom ? "恢复继承" : masked ? "清除" : "重置")}
             </Text>
           </View>
         ) : null}
@@ -296,7 +306,13 @@ function field(path: string) {
           autoCorrect={false}
           defaultValue={defaultValue}
           placeholder={
-            retained ? "已设置，留空保留" : Array.isArray(val) ? "用逗号分隔" : hints[key] || "可选"
+            maskPreview
+              ? tf("{0}（留空保留）", maskPreview)
+              : retained
+                ? t("已设置，留空保留")
+                : Array.isArray(val)
+                  ? t("用逗号分隔")
+                  : t(hints[key] || "可选")
           }
           onChange={(e) => edit(e.value)}
         />
@@ -329,7 +345,7 @@ function fold(title: string, body: () => any) {
       >
         <Text class={"font-semibold " + ink}>
           {open ? "−  " : "＋  "}
-          {title}
+          {t(title)}
         </Text>
       </View>
       {open ? body() : null}
@@ -368,7 +384,7 @@ export function account() {
     <View class={panel}>
       {heading("YemaPT 账号", "个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。")}
       {get("yemapt.auth_key_file") ? (
-        <Text class={muted}>正在使用主机密钥文件</Text>
+        <Text class={muted}>{t("正在使用主机密钥文件")}</Text>
       ) : (
         field("yemapt.auth_key")
       )}
@@ -377,7 +393,7 @@ export function account() {
         act(async () => {
           const r = await api("account", payload())
           put("yemapt.expected_user_id", r.user_id)
-          say("已验证用户 " + r.user_id)
+          say(tf("已验证用户 {0}", r.user_id))
         }),
       )}
       {fold("站点和连接参数", () =>
@@ -626,30 +642,212 @@ export function settings(name: string) {
         )}
       </View>
     )
+  const tab = m.settingsTab || "web"
+  const tabs: [string, string][] = [
+    ["web", "Web UI"],
+    ["account", "YemaPT 账号"],
+    ["more", "更多配置"],
+  ]
   return (
     <View class="gap-4">
-      {management()}
-      {account()}
-      <View class={panel}>
-        {heading("服务设置", "密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
-        {fields("logging", "level format file_enabled max_files")}
-        {fold("更新偏好", () => fields("upgrade", "channel allow_prerelease proxy mirror"))}
-        {m.cfg.backup
-          ? button("恢复上次备份", () =>
-              ask(
-                "恢复配置",
-                "当前文件将替换为上次保存前的版本，可能恢复自动巡检和异号接管。",
-                async () => {
-                  configure(
-                    await api("config/restore", { revision: m.cfg.revision, confirm: true }),
-                  )
-                  say("已恢复备份")
-                },
-                "恢复",
-              ),
-            )
-          : null}
+      <View class="flex-row flex-wrap gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+        {tabs.map(([id, label]) => (
+          <View
+            role="button"
+            accessibilityLabel={t(label)}
+            onPress={() => {
+              m.settingsTab = id
+              refresh()
+            }}
+            class={
+              "px-4 py-2 rounded-lg " +
+              (tab === id
+                ? "bg-teal-700"
+                : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700")
+            }
+          >
+            <Text class={"text-sm font-semibold " + (tab === id ? "text-white" : ink)}>
+              {t(label)}
+            </Text>
+          </View>
+        ))}
       </View>
+      {tab === "web" ? (
+        <View class="gap-4">
+          {webUiSettings()}
+          {management()}
+        </View>
+      ) : tab === "account" ? (
+        account()
+      ) : (
+        <View class={panel}>
+          {heading("更多配置", "密钥文件、日志目录、数据库和 PID 文件路径仅允许在主机修改。")}
+          {fields("logging", "level format file_enabled max_files")}
+          {fold("更新偏好", () => fields("upgrade", "channel allow_prerelease proxy mirror"))}
+          {m.cfg.backup
+            ? button("恢复上次备份", () =>
+                ask(
+                  "恢复配置",
+                  "当前文件将替换为上次保存前的版本，可能恢复自动巡检和异号接管。",
+                  async () => {
+                    configure(
+                      await api("config/restore", { revision: m.cfg.revision, confirm: true }),
+                    )
+                    say("已恢复备份")
+                  },
+                  "恢复",
+                ),
+              )
+            : null}
+        </View>
+      )}
+    </View>
+  )
+}
+
+function webUiDraft() {
+  if (!m.systemDraft) {
+    const s = m.system || {}
+    m.systemDraft = {
+      language: s.language || "zh-CN",
+      maxAuthFailures: String(s.maxAuthFailures ?? 8),
+      banDurationSecs: String(s.banDurationSecs ?? 60),
+      clickjackingProtection: s.clickjackingProtection ?? true,
+      csrfProtection: s.csrfProtection ?? true,
+      hostHeaderValidation: s.hostHeaderValidation ?? true,
+      serverDomainsText: Array.isArray(s.serverDomains) ? s.serverDomains.join(", ") : "",
+    }
+  }
+  return m.systemDraft
+}
+
+function webUiSettings() {
+  const d = webUiDraft()
+  const langLabels: Data = {
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    en: "English",
+  }
+  function saveWebUi() {
+    act(async () => {
+      const maxAuthFailures = Number.parseInt(d.maxAuthFailures, 10)
+      const banDurationSecs = Number.parseInt(d.banDurationSecs, 10)
+      if (!Number.isFinite(maxAuthFailures) || maxAuthFailures < 1 || maxAuthFailures > 1000)
+        throw Error("最大连续失败次数应在 1 到 1000 之间")
+      if (!Number.isFinite(banDurationSecs) || banDurationSecs < 1 || banDurationSecs > 86400)
+        throw Error("禁止访问时长应在 1 到 86400 秒之间")
+      const serverDomains = d.serverDomainsText
+        .split(/[,，\n]/)
+        .map((s: string) => s.trim())
+        .filter(Boolean)
+      const updated = await api(
+        "system",
+        {
+          language: d.language,
+          maxAuthFailures,
+          banDurationSecs,
+          clickjackingProtection: d.clickjackingProtection,
+          csrfProtection: d.csrfProtection,
+          hostHeaderValidation: d.hostHeaderValidation,
+          serverDomains,
+        },
+        "PATCH",
+      )
+      m.system = updated
+      m.systemDraft = null
+      setLocale(updated.language)
+      refresh()
+      say("Web UI 设置已保存并立即生效")
+    })
+  }
+  return (
+    <View class={panel}>
+      {heading("Web UI 设置", "界面语言与安全策略保存在 system.yaml，保存后立即生效。")}
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("界面语言")}</Text>
+        {choice(
+          d.language,
+          ["zh-CN", "zh-TW", "en"],
+          (v) => {
+            d.language = v
+            setLocale(v)
+            refresh()
+          },
+          langLabels,
+        )}
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("连续登录失败次数上限")}</Text>
+        <Text class={muted}>{t("超过此次数后暂时禁止该 IP 登录")}</Text>
+        <Input
+          class={input}
+          accessibilityLabel={t("连续登录失败次数上限")}
+          defaultValue={d.maxAuthFailures}
+          placeholder="8"
+          onChange={(e) => (d.maxAuthFailures = e.value)}
+        />
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("禁止此 IP 访问时长（秒）")}</Text>
+        <Text class={muted}>{t("单位：秒，例如 60 或 3600")}</Text>
+        <Input
+          class={input}
+          accessibilityLabel={t("禁止此 IP 访问时长（秒）")}
+          defaultValue={d.banDurationSecs}
+          placeholder="60"
+          onChange={(e) => (d.banDurationSecs = e.value)}
+        />
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("启用点击劫持保护")}</Text>
+        <Text class={muted}>
+          {t("添加 X-Frame-Options 与 frame-ancestors 响应头，防止被嵌入 iframe")}
+        </Text>
+        {toggle(
+          d.clickjackingProtection,
+          (v) => {
+            d.clickjackingProtection = v
+            refresh()
+          },
+          "启用点击劫持保护",
+        )}
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("启用跨站请求伪造 (CSRF) 保护")}</Text>
+        <Text class={muted}>{t("校验 Origin 与 Sec-Fetch-Site，并使用 SameSite=Strict Cookie")}</Text>
+        {toggle(
+          d.csrfProtection,
+          (v) => {
+            d.csrfProtection = v
+            refresh()
+          },
+          "启用跨站请求伪造 (CSRF) 保护",
+        )}
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("启用 Host header 属性验证")}</Text>
+        <Text class={muted}>{t("仅允许本机、IP 地址或下方域名列表中的 Host 访问")}</Text>
+        {toggle(
+          d.hostHeaderValidation,
+          (v) => {
+            d.hostHeaderValidation = v
+            refresh()
+          },
+          "启用 Host header 属性验证",
+        )}
+      </View>
+      <View class="gap-2">
+        <Text class={"text-sm font-medium " + ink}>{t("服务器域名列表")}</Text>
+        <Text class={muted}>{t("允许访问管理台的域名，用逗号分隔，支持 *.example.com 或 *")}</Text>
+        <Input
+          class={input}
+          accessibilityLabel={t("服务器域名列表")}
+          defaultValue={d.serverDomainsText}
+          placeholder={t("例如 ympt.example.org, *.nas.local")}
+          onChange={(e) => (d.serverDomainsText = e.value)}
+        />
+      </View>
+      {button("保存 Web UI 设置", saveWebUi, "primary")}
     </View>
   )
 }
@@ -661,10 +859,10 @@ function management() {
     confirm = ""
   function submit() {
     act(async () => {
-      if (dirty()) throw Error("请先保存或放弃其他设置的修改")
-      if (!username.trim() || !password) throw Error("请输入用户名和当前密码")
-      if (newPassword !== confirm) throw Error("两次输入的新密码不一致")
-      if (username.trim() === m.username && !newPassword) throw Error("请修改用户名或填写新密码")
+      if (dirty()) throw Error(t("请先保存或放弃其他设置的修改"))
+      if (!username.trim() || !password) throw Error(t("请输入用户名和当前密码"))
+      if (newPassword !== confirm) throw Error(t("两次输入的新密码不一致"))
+      if (username.trim() === m.username && !newPassword) throw Error(t("请修改用户名或填写新密码"))
       await api("credentials", { username, password, newPassword })
       m.logout()
       say("管理账号已更新，请重新登录")
@@ -673,33 +871,33 @@ function management() {
   return (
     <View class={panel}>
       {heading("管理账号", "只改用户名时，新密码留空。保存后所有设备需重新登录。")}
-      <Text class={muted}>管理用户名</Text>
+      <Text class={muted}>{t("管理用户名")}</Text>
       <Input
         class={input}
-        placeholder="管理用户名"
+        placeholder={t("管理用户名")}
         defaultValue={username}
-        accessibilityLabel="管理用户名"
+        accessibilityLabel={t("管理用户名")}
         onChange={(e) => (username = e.value)}
       />
       <Input
         class={input}
         masked
-        placeholder="当前密码"
-        accessibilityLabel="当前密码"
+        placeholder={t("当前密码")}
+        accessibilityLabel={t("当前密码")}
         onChange={(e) => (password = e.value)}
       />
       <Input
         class={input}
         masked
-        placeholder="新密码（至少 8 个字符）"
-        accessibilityLabel="新密码"
+        placeholder={t("新密码（至少 8 个字符）")}
+        accessibilityLabel={t("新密码（至少 8 个字符）")}
         onChange={(e) => (newPassword = e.value)}
       />
       <Input
         class={input}
         masked
-        placeholder="确认新密码"
-        accessibilityLabel="确认新密码"
+        placeholder={t("确认新密码")}
+        accessibilityLabel={t("确认新密码")}
         onChange={(e) => (confirm = e.value)}
         onSubmit={submit}
       />

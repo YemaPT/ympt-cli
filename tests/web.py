@@ -569,6 +569,72 @@ class Web(unittest.TestCase):
         else:
             self.fail("recovery reload timed out")
 
+    def test_web_ui_security_settings_and_auth_key_mask(self):
+        self.cfg["yemapt"]["auth_key"] = it.SECRET
+        self.write()
+        self.launch()
+
+        # API Auth Key exposes only first 4 chars + asterisks, never full key, and preserves on save.
+        cfg = self.request("config")
+        masked = cfg["raw"]["yemapt"]["auth_key"]
+        self.assertTrue(masked["$keep"])
+        self.assertTrue(masked["$mask"].startswith(it.SECRET[:4] + "****"), masked)
+        self.assertNotIn(it.SECRET, masked["$mask"])
+        cfg["raw"]["seed"]["policy"]["category"] = "masked-check"
+        cfg["confirm"] = True
+        self.request("config", cfg, "PATCH")
+        self.assertIn(it.SECRET, self.path.read_text())
+
+        # Default Web UI system settings.
+        sys_cfg = self.request("system")
+        self.assertEqual(sys_cfg["language"], "zh-CN")
+        self.assertEqual(sys_cfg["maxAuthFailures"], 8)
+        self.assertEqual(sys_cfg["banDurationSecs"], 60)
+        self.assertTrue(sys_cfg["clickjackingProtection"])
+        self.assertTrue(sys_cfg["csrfProtection"])
+        self.assertTrue(sys_cfg["hostHeaderValidation"])
+        self.assertEqual(sys_cfg["serverDomains"], [])
+
+        # Clickjacking toggle immediately affects X-Frame-Options & CSP.
+        with urllib.request.urlopen(self.base, timeout=4) as r:
+            self.assertEqual(r.headers.get("X-Frame-Options"), "DENY")
+            self.assertIn("frame-ancestors 'none'", r.headers.get("Content-Security-Policy", ""))
+        self.request(
+            "system",
+            {
+                "language": "zh-TW",
+                "clickjackingProtection": False,
+                "serverDomains": ["ympt.example.org", "*.nas.local"],
+                "maxAuthFailures": 2,
+                "banDurationSecs": 30,
+            },
+            "PATCH",
+        )
+        with urllib.request.urlopen(self.base, timeout=4) as r:
+            self.assertIsNone(r.headers.get("X-Frame-Options"))
+            self.assertNotIn("frame-ancestors", r.headers.get("Content-Security-Policy", ""))
+
+        # Session reports persisted language.
+        self.assertEqual(self.request("session")["language"], "zh-TW")
+
+        # Server domains allow exact & wildcard Host headers over both HTTP & HTTPS Origin.
+        self.request("status", Host="ympt.example.org", Origin="https://ympt.example.org")
+        self.request("status", Host="box.nas.local:28732", Origin="http://box.nas.local:28732")
+        self.request("status", Host="unlisted.invalid", status=403)
+
+        # Disabling Host validation and CSRF validation takes effect immediately.
+        self.request(
+            "system",
+            {"hostHeaderValidation": False, "csrfProtection": False, "language": "en"},
+            "PATCH",
+        )
+        self.request("status", Host="unlisted.invalid", Origin="http://other.example")
+
+        # Per-IP ban triggers after configured maxAuthFailures (2).
+        for _ in range(2):
+            self.request("login", {"username": "admin", "password": "wrong"}, status=401)
+        self.request("login", {"username": "admin", "password": "wrong"}, status=429)
+
 
 if __name__ == "__main__":
     unittest.main()

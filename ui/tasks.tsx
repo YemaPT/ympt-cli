@@ -22,6 +22,8 @@ import {
   api,
   say,
   diagnostics,
+  t,
+  tf,
 } from "./core"
 import { settings } from "./settings"
 
@@ -55,7 +57,7 @@ const names: Data = {
   multiple_sources: "多个原种",
   limited: "超过上限",
 }
-const nameOf = (s: string) => names[s] || s
+const nameOf = (s: string) => t(names[s] || s)
 const selected = new Set<number>()
 const search = signal(""),
   filter = signal("全部状态"),
@@ -351,14 +353,15 @@ function tasks() {
 function history(rows: Data[]) {
   return (
     <View class={panel}>
-      {heading("执行记录", rows.length ? "最近 " + rows.length + " 次运行" : "尚无运行记录")}
+      {heading("执行记录", rows.length ? tf("最近 {0} 次运行", rows.length) : t("尚无运行记录"))}
       {rows.map((r) => (
         <View class="gap-1 border-t border-slate-200 dark:border-slate-700 pt-3">
           <Text class={"font-medium " + ink}>
             {date(r.started_at)} · {r.trigger}
           </Text>
           <Text class={muted}>
-            扫描 {r.scanned} 新增 {r.added} 接管 {r.taken_over} 失败 {r.failed}
+            {t("已扫描")} {r.scanned} · {t("已新增")} {r.added} · {t("已接管")} {r.taken_over} ·{" "}
+            {t("失败")} {r.failed}
           </Text>
         </View>
       ))}
@@ -370,11 +373,11 @@ function trend() {
   const max = Math.max(1, ...rows.map((r: Data) => r.scanned))
   return (
     <View class={panel}>
-      <Text class={muted}>最近 {rows.length} 轮扫描量，从左到右 · 红色表示有失败项</Text>
+      <Text class={muted}>{tf("最近 {0} 轮扫描量，从左到右 · 红色表示有失败项", rows.length)}</Text>
       <View class="flex-row gap-1 items-end">
         {rows.map((r: Data) => (
           <View
-            accessibilityLabel={date(r.started_at) + " 扫描 " + r.scanned}
+            accessibilityLabel={date(r.started_at) + " " + t("已扫描") + " " + r.scanned}
             style={{ height: Math.max(3, (r.scanned / max) * 56) }}
             class={"flex-1 rounded-sm " + (r.failed ? "bg-rose-500" : "bg-teal-600")}
           />
@@ -388,9 +391,9 @@ function dashboard() {
   return (
     <View class="gap-4">
       <View class="p-6 rounded-2xl gap-4 bg-teal-900">
-        <Text class="text-teal-200 text-sm">YMPT / {states[m.state.daemon]}</Text>
+        <Text class="text-teal-200 text-sm">YMPT / {t(states[m.state.daemon] || "")}</Text>
         <Text class="text-white text-2xl font-semibold">
-          {m.state.next ? "下次巡检  " + date(m.state.next) : "暂无计划中的巡检"}
+          {m.state.next ? tf("下次巡检  {0}", date(m.state.next)) : t("暂无计划中的巡检")}
         </Text>
         <View class={row}>
           {button("开始预演", () => run("preview"))}
@@ -400,10 +403,10 @@ function dashboard() {
       {heading("最近一次运行", date(last.started_at))}
       {m.history.length > 1 ? trend() : null}
       {metrics({
-        已扫描: last.scanned,
-        已新增: last.added,
-        已接管: last.taken_over,
-        失败: last.failed,
+        [t("已扫描")]: last.scanned,
+        [t("已新增")]: last.added,
+        [t("已接管")]: last.taken_over,
+        [t("失败")]: last.failed,
       })}
       <View class={panel}>
         {heading("下载器", "手动检查连接状态，避免定期唤醒下载器。")}
@@ -413,10 +416,10 @@ function dashboard() {
             <Text class={muted}>
               {c.type} ·{" "}
               {c.enabled === false
-                ? "已停用"
+                ? t("已停用")
                 : m.diagnostics[c.id]
                   ? "在线 · " + m.diagnostics[c.id].tasks + " 项"
-                  : "未检测"}
+                  : t("未检查")}
             </Text>
             {button("编辑", () => {
               m.index = i
@@ -426,7 +429,7 @@ function dashboard() {
         ))}
         <View class={row}>
           {button("检查连接", () => diagnostics())}
-          {button("缓存 " + size(m.cache.bytes || 0), () => page.set("缓存管理"))}
+          {button(tf("缓存 {0}", size(m.cache.bytes || 0)), () => page.set("缓存管理"))}
         </View>
       </View>
       {history(m.history.slice(0, 5))}
@@ -518,7 +521,7 @@ function logs() {
       <Input
         class={input}
         defaultValue={logSearch()}
-        placeholder="筛选日志"
+        placeholder={t("筛选日志")}
         onChange={(e) => logSearch.set(e.value)}
       />
       {lines().length ? (
@@ -531,7 +534,7 @@ function logs() {
           </View>
         ))
       ) : (
-        <Text class={muted}>暂无匹配记录</Text>
+        <Text class={muted}>{t("暂无匹配记录")}</Text>
       )}
     </View>
   )

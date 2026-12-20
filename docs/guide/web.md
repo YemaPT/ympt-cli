@@ -24,6 +24,8 @@ Web 运行参数、会话签名密钥与管理账号保存在主目录下的系�
 
 - 首次启动时若缺少 `web.session_secret`，会自动生成 32 字节随机十六进制密钥并写入 `system.yaml`。
 - 登录后浏览器会收到 `HttpOnly; SameSite=Strict` 无状态签名 Cookie（HMAC-SHA256），默认有效期 `web.session_ttl_days: 7`（7 天）。刷新页面、新开标签页或重启服务均保持登录；修改用户名、密码或退出登录会立即使当前会话失效。
+- 在「系统设置 → Web UI」中可即时配置界面语言（简体中文 / 繁體中文 / English）、管理账号密码、按 IP 统计的连续登录失败封禁次数与封禁时长、点击劫持保护、CSRF 保护以及 Host Header 验证与允许的服务器域名列表，保存后立即写入 `system.yaml` 并生效。
+- 「系统设置」下另分「YemaPT 账号」（已配置的 API Auth Key 仅展示前 4 位与掩码）和「更多配置」（日志、更新偏好与备份恢复）两个标签页。
 - 也可在 `system.yaml` 中设置 `web.listen` 持久化监听地址；优先级为命令行 `-p` / `--listen` > 环境变量 `YMPT_WEB_LISTEN` > `system.yaml` > 默认 `0.0.0.0:28732`。
 
 旧安装若尚未在 `system.yaml` 保存管理账号，使用 `admin` 和原 `YMPT_WEB_TOKEN` 或 `web.token` 文件内容登录。保存账号后以新设置为准。忘记密码时，先隔离网络并停止服务，删除 `system.yaml` 中的 `web.account` 段（或移走 `system.yaml`），再用 `ympt web --listen 127.0.0.1:28732` 启动并重设密码。旧令牌仍存在时需用它登录。

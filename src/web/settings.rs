@@ -75,13 +75,29 @@ fn sensitive(k: &str) -> bool {
             | "auth_key_file"
     )
 }
+fn mask_prefix(value: &str) -> String {
+    let chars: Vec<char> = value.chars().collect();
+    if chars.len() <= 4 {
+        return "*".repeat(chars.len().max(4));
+    }
+    let shown: String = chars[..4].iter().collect();
+    let hidden = "*".repeat((chars.len() - 4).clamp(4, 16));
+    format!("{shown}{hidden}")
+}
 fn redact(v: &mut Value) {
     match v {
         Value::Object(m) => {
             for (k, x) in m {
                 if sensitive(k) {
                     if !x.is_null() && x != "" && x != &json!({}) {
-                        *x = json!({"$keep":true})
+                        if k == "auth_key"
+                            && let Some(s) = x.as_str()
+                            && !s.contains("${")
+                        {
+                            *x = json!({"$keep": true, "$mask": mask_prefix(s)});
+                        } else {
+                            *x = json!({"$keep": true});
+                        }
                     }
                 } else {
                     redact(x)
@@ -101,7 +117,7 @@ fn restore(v: &mut Value, old: &Value) -> Result<()> {
         Value::Object(m) => {
             for (key, x) in m {
                 ensure!(!key.contains("${"), "请在本机编辑环境变量引用");
-                if sensitive(key) && *x == json!({"$keep":true}) {
+                if sensitive(key) && x.get("$keep") == Some(&json!(true)) {
                     *x = old.get(key).context("凭据无法匹配，请重新输入")?.clone()
                 } else if key == "clients" && x.is_array() {
                     for client in x.as_array_mut().context("需要下载器列表")? {

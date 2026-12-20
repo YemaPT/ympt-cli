@@ -3,7 +3,7 @@ use super::*;
 use axum::{
     Json, Router,
     body::{Bytes, to_bytes},
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -70,37 +70,60 @@ fn error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
 }
 
-async fn dispatch(State(app): State<Arc<App>>, req: Request) -> Response {
-    let mut response = handle(app, req).await;
-    for (key, value) in [
-        ("cache-control", "no-store"),
-        ("x-content-type-options", "nosniff"),
-        ("x-frame-options", "DENY"),
-        ("referrer-policy", "no-referrer"),
-        (
-            "content-security-policy",
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
-        ),
-    ] {
-        response
-            .headers_mut()
-            .insert(key, axum::http::HeaderValue::from_static(value));
+async fn dispatch(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
+    let policy = app.auth.policy();
+    let mut response = handle(app, peer.ip(), &policy, req).await;
+    let csp = if policy.clickjacking_protection {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
+    } else {
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; base-uri 'none'; object-src 'none'"
+    };
+    let headers = response.headers_mut();
+    headers.insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    headers.insert(
+        "x-content-type-options",
+        axum::http::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        "referrer-policy",
+        axum::http::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        "content-security-policy",
+        axum::http::HeaderValue::from_static(csp),
+    );
+    if policy.clickjacking_protection {
+        headers.insert(
+            "x-frame-options",
+            axum::http::HeaderValue::from_static("DENY"),
+        );
     }
     response
 }
 
-async fn handle(app: Arc<App>, req: Request) -> Response {
+async fn handle(
+    app: Arc<App>,
+    peer_ip: IpAddr,
+    policy: &auth::SecurityPolicy,
+    req: Request,
+) -> Response {
     let headers = req.headers();
     let host = headers
         .get("host")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
-    let origin = app
-        .origin
-        .clone()
-        .unwrap_or_else(|| format!("http://{host}"));
-    let valid_host = if app.origin.is_some() {
-        origin.split_once("://").is_some_and(|(_, h)| h == host)
+    let valid_host = if !policy.host_header_validation {
+        !host.is_empty() && host.bytes().all(|b| b.is_ascii_graphic())
+    } else if let Some(pinned) = &app.origin {
+        pinned.split_once("://").is_some_and(|(_, h)| h == host)
+            || auth::host_matches_domains(host, &policy.server_domains)
     } else {
         host.parse::<SocketAddr>().is_ok()
             || host.parse::<IpAddr>().is_ok()
@@ -112,14 +135,36 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
             || host
                 .strip_prefix("localhost:")
                 .is_some_and(|p| p.parse::<u16>().is_ok())
+            || auth::host_matches_domains(host, &policy.server_domains)
     };
-    if !valid_host
-        || headers.get("origin").is_some_and(|v| v != origin.as_str())
-        || headers
+    let origin_ok = if !policy.csrf_protection {
+        true
+    } else {
+        let origin_match = headers.get("origin").is_none_or(|v| {
+            let Ok(s) = v.to_str() else { return false };
+            if let Some(pinned) = &app.origin {
+                s == pinned
+                    || s.strip_prefix("http://")
+                        .or_else(|| s.strip_prefix("https://"))
+                        .is_some_and(|h| {
+                            h == host && auth::host_matches_domains(host, &policy.server_domains)
+                        })
+            } else {
+                s.strip_prefix("http://")
+                    .or_else(|| s.strip_prefix("https://"))
+                    == Some(host)
+            }
+        });
+        let site_ok = headers
             .get("sec-fetch-site")
-            .is_some_and(|v| v == "cross-site")
-    {
-        return error(StatusCode::FORBIDDEN, "请核对管理地址 YMPT_WEB_ORIGIN");
+            .is_none_or(|v| v != "cross-site");
+        origin_match && site_ok
+    };
+    if !valid_host || !origin_ok {
+        return error(
+            StatusCode::FORBIDDEN,
+            "请核对管理地址、Host 域名或 CSRF 设置",
+        );
     }
     let path = req.uri().path();
     let Some(endpoint) = path.strip_prefix("/api/v1/") else {
@@ -143,7 +188,14 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     if route == "GET session" {
         return app.auth.session_status(&key, &cookie);
     }
-    if route != "POST login" && !app.auth.authorized(&key, &cookie, route == "POST logout") {
+    let is_auth = app.auth.authorized(&key, &cookie, route == "POST logout");
+    if route != "POST login" && !is_auth {
+        if let Some(secs) = app.auth.is_banned(peer_ip) {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                &format!("连续登录失败过多，该 IP 已被禁止访问，请 {secs} 秒后重试"),
+            );
+        }
         return error(StatusCode::UNAUTHORIZED, "请重新登录");
     }
     if route == "POST logout" {
@@ -151,6 +203,9 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
     }
     if route == "GET events" {
         return monitor::events();
+    }
+    if route == "GET system" {
+        return Json(app.auth.policy().to_json()).into_response();
     }
     let Ok(permit) = app.workers.clone().try_acquire_owned() else {
         return error(StatusCode::TOO_MANY_REQUESTS, "服务繁忙");
@@ -184,13 +239,20 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
                 &app.home,
                 body,
                 route == "POST credentials",
-                &key,
-                &cookie,
-                app.secure_cookie(),
+                auth::AuthRequest {
+                    key: &key,
+                    cookie: &cookie,
+                    peer_ip,
+                    secure: app.secure_cookie(),
+                },
             ),
             _ if !app.auth.authorized(&key, &cookie, false) => {
                 Ok(error(StatusCode::UNAUTHORIZED, "请重新登录"))
             }
+            "PATCH system" => app
+                .auth
+                .update_system(&app.home, body)
+                .map(|v| Json(v).into_response()),
             _ => app.run(&route, body).map(|v| Json(v).into_response()),
         }
     })
@@ -442,13 +504,16 @@ pub fn serve(
         .spawn(move || {
             let result = runtime.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(socket)?;
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(async {
-                        while !STOP.load(Ordering::Relaxed) {
-                            tokio::time::sleep(Duration::from_millis(150)).await
-                        }
-                    })
-                    .await
+                axum::serve(
+                    listener,
+                    app.into_make_service_with_connect_info::<SocketAddr>(),
+                )
+                .with_graceful_shutdown(async {
+                    while !STOP.load(Ordering::Relaxed) {
+                        tokio::time::sleep(Duration::from_millis(150)).await
+                    }
+                })
+                .await
             });
             STOP.store(true, Ordering::Relaxed);
             result

@@ -1,5 +1,7 @@
 import { signal, untracked, View, Text, windowSize } from "nsh"
 import { Input, Select, Switch } from "nsh/base"
+import { t, tf, locale, setLocale } from "./i18n"
+export { t, tf, locale, setLocale }
 
 export type Data = Record<string, any>
 export const page = signal("登录"),
@@ -18,9 +20,11 @@ export const model: Data = {
   logs: [],
   job: null,
   diagnostics: {},
+  system: {},
   authenticated: false,
   token: "",
   index: 0,
+  settingsTab: "web",
 }
 export const small = () => windowSize().width < 760
 export const refresh = () => tick.update((n) => n + 1)
@@ -39,7 +43,7 @@ export const size = (n: number) =>
 export const copy = (x: any) => JSON.parse(JSON.stringify(x))
 export function say(text: string, bad = false) {
   alert.set(bad)
-  notice.set(text)
+  notice.set(text ? t(text) : "")
 }
 export async function act(fn: () => any) {
   if (busy()) return
@@ -97,9 +101,10 @@ export async function api(path: string, body?: any, method?: string) {
   return result
 }
 export function ask(title: string, detail: string, fn: () => any, label = "确认") {
-  modal.set({ title, detail, fn, label })
+  modal.set({ title: t(title), detail: t(detail), fn, label: t(label) })
 }
 export function button(title: string, fn: () => any, style = "plain") {
+  const label = t(title)
   const bg =
     style === "primary"
       ? "bg-teal-700 hover:bg-teal-800"
@@ -109,14 +114,14 @@ export function button(title: string, fn: () => any, style = "plain") {
   return (
     <View
       role="button"
-      accessibilityLabel={title}
+      accessibilityLabel={label}
       class={"rounded-lg justify-center px-4 py-2.5 active:opacity-70 " + bg}
       onPress={() => {
         if (!busy()) fn()
       }}
     >
       <Text class={"text-sm font-semibold " + (style === "plain" ? ink : "text-white")}>
-        {title}
+        {label}
       </Text>
     </View>
   )
@@ -124,8 +129,8 @@ export function button(title: string, fn: () => any, style = "plain") {
 export function heading(title: string, hint = "") {
   return (
     <View class="gap-1">
-      <Text class={"font-semibold text-lg " + ink}>{title}</Text>
-      {hint ? <Text class={muted}>{hint}</Text> : null}
+      <Text class={"font-semibold text-lg " + ink}>{t(title)}</Text>
+      {hint ? <Text class={muted}>{t(hint)}</Text> : null}
     </View>
   )
 }
@@ -138,7 +143,7 @@ export function choice(
   return (
     <Select
       class="min-w-[145px]"
-      items={options.map((v) => ({ value: v, title: labels[v] || v }))}
+      items={options.map((v) => ({ value: v, title: t(labels[v] || v) }))}
       value={value}
       onChange={(e) => {
         if (e.value !== null) onChange(e.value)
@@ -148,7 +153,7 @@ export function choice(
       itemClass={"p-3 rounded-lg focus:bg-teal-100 selected:bg-teal-600 selected:text-white " + ink}
       trigger={
         <View class={input + " flex-row items-center justify-between gap-2"}>
-          <Text class={ink}>{labels[value] || value || "请选择"}</Text>
+          <Text class={ink}>{t(labels[value] || value || "请选择")}</Text>
           <Text class={muted}>⌄</Text>
         </View>
       }
@@ -158,7 +163,7 @@ export function choice(
 export function toggle(value: boolean, fn: (v: boolean) => void, label: string) {
   return (
     <Switch
-      accessibilityLabel={label}
+      accessibilityLabel={t(label)}
       checked={value}
       onChange={(e) => fn(e.checked)}
       trackClass="w-11 h-6 p-0.5 rounded-full bg-slate-300 checked:bg-teal-600"
@@ -182,6 +187,7 @@ export function put(path: string, value: any, draw = true) {
 }
 export function render(fn: () => any) {
   tick()
+  locale()
   return untracked(fn)
 }
 export function clients(): Data[] {
@@ -220,12 +226,14 @@ export function save(next?: () => void) {
     ask(
       "确认保存配置",
       [
-        check.scheduled
-          ? "自动巡检已开启。运行中的守护进程重载后可能立即执行。"
-          : "自动巡检已关闭。",
-        check.takeover ? "已允许异号接管，请确认有权管理这些任务。" : "",
+        t(
+          check.scheduled
+            ? "自动巡检已开启。运行中的守护进程重载后可能立即执行。"
+            : "自动巡检已关闭。",
+        ),
+        check.takeover ? t("已允许异号接管，请确认有权管理这些任务。") : "",
         ...diff.slice(0, 20),
-        diff.length > 20 ? "另有 " + (diff.length - 20) + " 项修改" : "",
+        diff.length > 20 ? tf("另有 {0} 项修改", diff.length - 20) : "",
       ]
         .filter(Boolean)
         .join("\n"),
