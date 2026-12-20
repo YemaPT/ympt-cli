@@ -95,6 +95,7 @@ m.logout = () => {
   m.cfg = null
   m.job = null
   m.step = 0
+  m.verifiedAccountSig = ""
   m.diagnostics = {}
   m.logs = []
   dirty.set(false)
@@ -188,7 +189,8 @@ function navigation() {
                 role="button"
                 onPress={() => go(n)}
                 class={
-                  "px-3 py-2 rounded-lg " + (page() === n ? "bg-teal-700" : "hover:bg-slate-800")
+                  "px-3 py-2 rounded-lg cursor-pointer " +
+                  (page() === n ? "bg-teal-700" : "hover:bg-slate-800")
                 }
               >
                 <Text class={page() === n ? "text-white font-semibold" : "text-slate-200"}>
@@ -198,7 +200,7 @@ function navigation() {
             ))}
           </View>
         ))}
-        <View role="button" class="p-3" onPress={() => go("首次设置")}>
+        <View role="button" class="p-3 cursor-pointer" onPress={() => go("首次设置")}>
           <Text class="text-teal-300">{t("设置向导 ↗")}</Text>
         </View>
         <Text class="px-3 text-xs text-slate-400">v{m.state.version} · Native Shell</Text>

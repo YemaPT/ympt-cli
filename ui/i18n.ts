@@ -116,6 +116,9 @@ const EN: Record<string, string> = {
   // Account & More Settings
   "个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。":
     "Profile → Security → API Auth Key. Verify to bind your user ID.",
+  "个人中心 → 安全设置 → API Auth Key。验证通过后即可进入下一步。":
+    "Profile → Security → API Auth Key. Verify to proceed to the next step.",
+  验证: "Verify",
   正在使用主机密钥文件: "Using host key file",
   验证并绑定账号: "Verify & Bind Account",
   站点和连接参数: "Site & Connection Options",

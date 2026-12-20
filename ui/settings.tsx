@@ -219,8 +219,10 @@ function field(path: string) {
           : String(val)
   function edit(value: string) {
     const saved = get(path, m.cfg.raw)
+    const shouldRefreshVerify =
+      (path === "yemapt.auth_key" || path === "yemapt.host") && Boolean(m.verifiedAccountSig)
     if (masked && !value && saved?.$keep) {
-      put(path, saved, false)
+      put(path, saved, shouldRefreshVerify)
       return
     }
     if (key === "headers") {
@@ -257,7 +259,7 @@ function field(path: string) {
           ].includes(key)
             ? undefined
             : ""),
-        false,
+        shouldRefreshVerify,
       )
   }
   function select(v: string) {
@@ -285,7 +287,7 @@ function field(path: string) {
         ) : null}
         {custom && own === undefined ? <Text class={muted}>{t("继承全局")}</Text> : null}
         {own !== undefined && !["id", "type", "url"].includes(key) ? (
-          <View role="button" onPress={() => put(path, undefined)}>
+          <View role="button" class="cursor-pointer" onPress={() => put(path, undefined)}>
             <Text class="text-xs text-teal-600">
               {t(custom ? "恢复继承" : masked ? "清除" : "重置")}
             </Text>
@@ -336,7 +338,7 @@ function fold(title: string, body: () => any) {
     <View class="gap-3">
       <View
         role="button"
-        class="py-2"
+        class="py-2 cursor-pointer"
         onPress={() => {
           m.folds ??= {}
           m.folds[title] = !open
@@ -379,23 +381,58 @@ function mapping(path: string, title: string) {
     </View>
   )
 }
-export function account() {
+function authKeySignature(): string {
+  const key = get("yemapt.auth_key")
+  const file = get("yemapt.auth_key_file") || ""
+  const host = get("yemapt.host") || ""
+  const rawKey = key?.$keep ? "$keep" : typeof key === "string" ? key.trim() : ""
+  return `${host}\0${file}\0${rawKey}`
+}
+function isAccountVerified(): boolean {
+  const sig = authKeySignature()
+  if (m.verifiedAccountSig && m.verifiedAccountSig === sig) return true
+  const saved = m.cfg?.raw?.yemapt
+  const key = get("yemapt.auth_key")
+  const uid = get("yemapt.expected_user_id")
+  return Boolean(
+    uid &&
+      (key?.$keep || get("yemapt.auth_key_file")) &&
+      (get("yemapt.host") || "") === (saved?.host || ""),
+  )
+}
+function verifyAccount() {
+  act(async () => {
+    const r = await api("account", payload())
+    put("yemapt.expected_user_id", r.user_id)
+    m.verifiedAccountSig = authKeySignature()
+    refresh()
+    say(tf("已验证用户 {0}", r.user_id))
+  })
+}
+export function account(wizard = false) {
+  const verified = isAccountVerified()
+  const uid = get("yemapt.expected_user_id")
   return (
     <View class={panel}>
-      {heading("YemaPT 账号", "个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。")}
+      {heading(
+        "YemaPT 账号",
+        wizard
+          ? "个人中心 → 安全设置 → API Auth Key。验证通过后即可进入下一步。"
+          : "个人中心 → 安全设置 → API Auth Key。验证后可绑定用户 ID。",
+      )}
       {get("yemapt.auth_key_file") ? (
         <Text class={muted}>{t("正在使用主机密钥文件")}</Text>
       ) : (
         field("yemapt.auth_key")
       )}
-      {field("yemapt.expected_user_id")}
-      {button("验证并绑定账号", () =>
-        act(async () => {
-          const r = await api("account", payload())
-          put("yemapt.expected_user_id", r.user_id)
-          say(tf("已验证用户 {0}", r.user_id))
-        }),
+      {wizard ? (
+        verified && uid ? (
+          <Text class="text-sm text-teal-700 dark:text-teal-400">{tf("已验证用户 {0}", uid)}</Text>
+        ) : null
+      ) : (
+        field("yemapt.expected_user_id")
       )}
+      {wizard ? null : button("验证并绑定账号", verifyAccount)}
       {fold("站点和连接参数", () =>
         fields(
           "yemapt",
@@ -540,7 +577,7 @@ export function settings(name: string) {
           "按需填写，可随时返回。新建配置默认关闭自动巡检。",
         )}
         {[
-          account,
+          () => account(true),
           () => downloader(true),
           () => policy(),
           () => (
@@ -560,6 +597,7 @@ export function settings(name: string) {
                 refresh()
               })
             : null}
+          {step === 0 ? button("验证", verifyAccount) : null}
           {step < 3
             ? button(
                 "下一步",
@@ -569,6 +607,7 @@ export function settings(name: string) {
                   refresh()
                 },
                 "primary",
+                step === 0 && !isAccountVerified(),
               )
             : button("保存并预演", () => save(() => m.preview()), "primary")}
         </View>
@@ -660,7 +699,7 @@ export function settings(name: string) {
               refresh()
             }}
             class={
-              "px-4 py-2 rounded-lg " +
+              "px-4 py-2 rounded-lg cursor-pointer " +
               (tab === id
                 ? "bg-teal-700"
                 : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700")

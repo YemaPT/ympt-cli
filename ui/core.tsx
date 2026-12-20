@@ -103,21 +103,27 @@ export async function api(path: string, body?: any, method?: string) {
 export function ask(title: string, detail: string, fn: () => any, label = "确认") {
   modal.set({ title: t(title), detail: t(detail), fn, label: t(label) })
 }
-export function button(title: string, fn: () => any, style = "plain") {
+export function button(title: string, fn: () => any, style = "plain", disabled = false) {
   const label = t(title)
-  const bg =
-    style === "primary"
-      ? "bg-teal-700 hover:bg-teal-800"
+  const bg = disabled
+    ? style === "primary"
+      ? "bg-teal-700/50 cursor-not-allowed opacity-60"
       : style === "danger"
-        ? "bg-rose-700 hover:bg-rose-800"
-        : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700"
+        ? "bg-rose-700/50 cursor-not-allowed opacity-60"
+        : "bg-slate-100 dark:bg-slate-800 cursor-not-allowed opacity-60"
+    : style === "primary"
+      ? "bg-teal-700 hover:bg-teal-800 active:opacity-70 cursor-pointer"
+      : style === "danger"
+        ? "bg-rose-700 hover:bg-rose-800 active:opacity-70 cursor-pointer"
+        : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 active:opacity-70 cursor-pointer"
   return (
     <View
       role="button"
       accessibilityLabel={label}
-      class={"rounded-lg justify-center px-4 py-2.5 active:opacity-70 " + bg}
+      accessibilityState={{ disabled }}
+      class={"rounded-lg justify-center px-4 py-2.5 " + bg}
       onPress={() => {
-        if (!busy()) fn()
+        if (!disabled && !busy()) fn()
       }}
     >
       <Text class={"text-sm font-semibold " + (style === "plain" ? ink : "text-white")}>
@@ -150,9 +156,12 @@ export function choice(
       }}
       popupClass="border border-slate-200 rounded-xl bg-white dark:bg-slate-800 dark:border-slate-600 shadow-lg"
       listClass="p-1 max-h-[300px]"
-      itemClass={"p-3 rounded-lg focus:bg-teal-100 selected:bg-teal-600 selected:text-white " + ink}
+      itemClass={
+        "p-3 rounded-lg cursor-pointer focus:bg-teal-100 selected:bg-teal-600 selected:text-white " +
+        ink
+      }
       trigger={
-        <View class={input + " flex-row items-center justify-between gap-2"}>
+        <View class={input + " flex-row items-center justify-between gap-2 cursor-pointer"}>
           <Text class={ink}>{t(labels[value] || value || "请选择")}</Text>
           <Text class={muted}>⌄</Text>
         </View>
@@ -166,7 +175,7 @@ export function toggle(value: boolean, fn: (v: boolean) => void, label: string) 
       accessibilityLabel={t(label)}
       checked={value}
       onChange={(e) => fn(e.checked)}
-      trackClass="w-11 h-6 p-0.5 rounded-full bg-slate-300 checked:bg-teal-600"
+      trackClass="w-11 h-6 p-0.5 rounded-full cursor-pointer bg-slate-300 checked:bg-teal-600"
       thumbClass="w-5 h-5 bg-white rounded-full checked:translate-x-5"
     />
   )

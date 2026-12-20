@@ -46,10 +46,22 @@ async function test() {
       assert.deepEqual(errors, [])
       return
     }
-    await see("验证并绑定账号")
+    await see("验证")
+    // Wizard step 0 hides expected_user_id and disables 下一步 until verified.
+    assert.equal(await text("绑定用户 ID").count(), 0)
+    const nextBtn = p.getByRole("button", { name: "下一步" }).first()
+    assert(await nextBtn.isDisabled())
+    const verifyCursor = await p
+      .getByRole("button", { name: "验证" })
+      .first()
+      .evaluate((el) => getComputedStyle(el).cursor)
+    assert.equal(verifyCursor, "pointer")
+    const nextDisabledCursor = await nextBtn.evaluate((el) => getComputedStyle(el).cursor)
+    assert.equal(nextDisabledCursor, "not-allowed")
     await p.locator("input[type=password]").first().fill(MOCK_KEY)
-    await click("验证并绑定账号")
+    await click("验证")
     await see("已验证用户 42")
+    assert(!(await nextBtn.isDisabled()))
     await click("下一步")
     await p.getByPlaceholder("http://127.0.0.1:8080").fill(MOCK_URL)
     await p.locator("input[type=password]").first().fill(MOCK_PASSWORD)
