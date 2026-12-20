@@ -401,19 +401,35 @@ function isAccountVerified(): boolean {
       (get("yemapt.host") || "") === (saved?.host || ""),
   )
 }
+function setWizardStatus(step: number, ok: boolean, text: string) {
+  m.wizardStatus ??= {}
+  m.wizardStatus[step] = { ok, text }
+  refresh()
+}
+function formatClientCheck(rows: Data[]): string {
+  if (rows.length === 1) {
+    return "检查通过 · " + rows[0].tasks + " 项任务，已抽检 " + rows[0].sampled + " 项"
+  }
+  return rows
+    .map((c) => c.client + "：检查通过 · " + c.tasks + " 项任务，已抽检 " + c.sampled + " 项")
+    .join(" / ")
+}
 function verifyAccount() {
-  act(async () => {
-    const r = await api("account", payload())
-    put("yemapt.expected_user_id", r.user_id)
-    m.verifiedAccountSig = authKeySignature()
-    m.verifiedAccountName = r.username || ""
-    refresh()
-    say(
-      r.username
+  act(
+    async () => {
+      const r = await api("account", payload())
+      put("yemapt.expected_user_id", r.user_id)
+      m.verifiedAccountSig = authKeySignature()
+      m.verifiedAccountName = r.username || ""
+      const msg = r.username
         ? tf("通过验证 {0}(uid:{1})", r.username, r.user_id)
-        : tf("通过验证 uid:{0}", r.user_id),
-    )
-  }, "正在验证账号…")
+        : tf("通过验证 uid:{0}", r.user_id)
+      setWizardStatus(0, true, msg)
+      say(msg)
+    },
+    "正在验证账号…",
+    (err) => setWizardStatus(0, false, err),
+  )
 }
 function clientsSignature(): string {
   return JSON.stringify(clients())
@@ -427,16 +443,51 @@ function isClientsVerified(): boolean {
 }
 function verifyClients() {
   if (!clients().length) {
-    say("请先添加一个下载器", true)
+    const msg = t("请先添加一个下载器")
+    setWizardStatus(1, false, msg)
+    say(msg, true)
     return
   }
-  diagnostics("", () => {
-    m.verifiedClientsSig = clientsSignature()
+  diagnostics(
+    "",
+    (rows) => {
+      m.verifiedClientsSig = clientsSignature()
+      setWizardStatus(1, true, formatClientCheck(rows))
+    },
+    (err) => setWizardStatus(1, false, err),
+  )
+}
+function preflightSignature(): string {
+  return JSON.stringify({
+    yemapt: get("yemapt"),
+    clients: clients(),
+    seed: get("seed"),
   })
 }
+function isPreflightVerified(): boolean {
+  return (
+    clients().length > 0 &&
+    Boolean(m.verifiedPreflightSig) &&
+    m.verifiedPreflightSig === preflightSignature()
+  )
+}
+function verifyPreflight() {
+  if (!clients().length) {
+    const msg = t("请先添加一个下载器")
+    setWizardStatus(3, false, msg)
+    say(msg, true)
+    return
+  }
+  diagnostics(
+    "",
+    (rows) => {
+      m.verifiedPreflightSig = preflightSignature()
+      setWizardStatus(3, true, formatClientCheck(rows))
+    },
+    (err) => setWizardStatus(3, false, err),
+  )
+}
 export function account(wizard = false) {
-  const verified = isAccountVerified()
-  const uid = get("yemapt.expected_user_id")
   return (
     <View class={panel}>
       {heading(
@@ -450,17 +501,7 @@ export function account(wizard = false) {
       ) : (
         field("yemapt.auth_key")
       )}
-      {wizard ? (
-        verified && uid ? (
-          <Text class="text-sm text-teal-700 dark:text-teal-400">
-            {m.verifiedAccountName
-              ? tf("通过验证 {0}(uid:{1})", m.verifiedAccountName, uid)
-              : tf("通过验证 uid:{0}", uid)}
-          </Text>
-        ) : null
-      ) : (
-        field("yemapt.expected_user_id")
-      )}
+      {wizard ? null : field("yemapt.expected_user_id")}
       {wizard ? null : button("验证并绑定账号", verifyAccount)}
       {fold("站点和连接参数", () =>
         fields(
@@ -568,7 +609,7 @@ export function downloader(wizard = false) {
         <View class={panel}>
           {heading(
             "连接信息",
-            selected
+            !wizard && selected
               ? "检查通过 · " + selected.tasks + " 项任务，已抽检 " + selected.sampled + " 项"
               : "容器内的 127.0.0.1 指向容器自身。",
           )}
@@ -606,6 +647,137 @@ export function downloader(wizard = false) {
     </View>
   )
 }
+function summaryItem(label: string, value: string) {
+  return (
+    <View class="flex-row items-center justify-between gap-4 py-1.5 border-b border-slate-100 dark:border-slate-800">
+      <Text class={muted}>{t(label)}</Text>
+      <Text class={"text-sm font-medium " + ink}>{value}</Text>
+    </View>
+  )
+}
+function wizardSummary() {
+  const uid = get("yemapt.expected_user_id")
+  const authKey = get("yemapt.auth_key")
+  const keyText = get("yemapt.auth_key_file")
+    ? t("正在使用主机密钥文件")
+    : authKey?.$mask
+      ? authKey.$mask
+      : authKey?.$keep || (typeof authKey === "string" && authKey.trim())
+        ? t("已配置")
+        : t("未配置")
+  const host = get("yemapt.host") || m.defaults?.yemapt?.host || ""
+  const pol = (k: string) => get("seed.policy." + k) ?? get("seed.policy." + k, m.defaults)
+  const crossSeed = pol("enable_cross_seed") !== false
+  const takeover = Boolean(pol("enable_takeover"))
+  const takeoverMode = titles[pol("takeover_mode") as keyof typeof titles] || pol("takeover_mode")
+  const category = pol("category") || t("未设置")
+  const tags = Array.isArray(pol("tags")) && pol("tags").length ? pol("tags").join(", ") : t("未设置")
+  const uploadLimit = pol("upload_limit") || "0"
+  const maxAdd = pol("max_add_per_run")
+  const addPaused = Boolean(pol("add_paused"))
+  const layoutPolicy =
+    titles[pol("layout_mismatch_policy") as keyof typeof titles] || pol("layout_mismatch_policy")
+  const scheduled = Boolean(
+    get("daemon.tasks.seed.enabled") ?? get("daemon.tasks.seed.enabled", m.defaults),
+  )
+  const list = clients()
+  return (
+    <View class="gap-4">
+      <View class={panel}>
+        {heading(
+          "上线前检查",
+          "核对以下重点配置，点击下方「检查全部连接」通过后即可保存并预演。",
+        )}
+        <View class="gap-1">
+          <Text class={"text-sm font-semibold " + ink}>{t("YemaPT 账号")}</Text>
+          {summaryItem(
+            "绑定用户 ID",
+            uid
+              ? m.verifiedAccountName
+                ? `${m.verifiedAccountName} (uid:${uid})`
+                : `uid:${uid}`
+              : t("未设置"),
+          )}
+          {summaryItem("API Auth Key", keyText)}
+          {summaryItem("服务地址", String(host))}
+        </View>
+        <View class="gap-2 pt-2">
+          <Text class={"text-sm font-semibold " + ink}>
+            {t("下载器")} ({list.length})
+          </Text>
+          {list.length ? (
+            list.map((c: Data) => {
+              const mode = c.torrent_source?.mode || (c.type === "qbittorrent" ? "api" : "local")
+              const typeLabel = titles[c.type as keyof typeof titles] || c.type
+              const modeLabel = t(titles[mode as keyof typeof titles] || mode)
+              return (
+                <View class="rounded-xl border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 gap-1">
+                  <View class={row}>
+                    <Text class={"font-semibold text-sm flex-1 " + ink}>{c.name || c.id}</Text>
+                    <Text class={muted}>
+                      {typeLabel} · {c.enabled === false ? t("已停用") : t("启用")}
+                    </Text>
+                  </View>
+                  <Text class={muted}>
+                    {c.url} · {t("种子读取方式")}: {modeLabel}
+                  </Text>
+                </View>
+              )
+            })
+          ) : (
+            <Text class={muted}>{t("未配置")}</Text>
+          )}
+        </View>
+        <View class="gap-1 pt-2">
+          <Text class={"text-sm font-semibold " + ink}>{t("全局辅种策略")}</Text>
+          {summaryItem("允许跨站辅种", t(crossSeed ? "开启" : "关闭"))}
+          {summaryItem(
+            "允许异号接管",
+            takeover ? `${t("开启")} (${t(String(takeoverMode))})` : t("关闭"),
+          )}
+          {summaryItem("分类", String(category))}
+          {summaryItem("标签", String(tags))}
+          {summaryItem("上传限速", String(uploadLimit))}
+          {summaryItem("每轮上限", maxAdd ? String(maxAdd) : t("不限"))}
+          {summaryItem("添加后暂停", t(addPaused ? "是" : "否"))}
+          {summaryItem("布局不一致时", t(String(layoutPolicy)))}
+          {summaryItem("自动巡检", t(scheduled ? "开启" : "关闭"))}
+        </View>
+      </View>
+    </View>
+  )
+}
+function wizardFeedback(step: number) {
+  const status = m.wizardStatus?.[step]
+  if (!status?.text) return null
+  return (
+    <View
+      class={
+        "flex-row items-center gap-2.5 rounded-xl border px-4 py-3 " +
+        (status.ok
+          ? "border-teal-200 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40"
+          : "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40")
+      }
+    >
+      <View
+        class={
+          "w-5 h-5 rounded-full items-center justify-center " +
+          (status.ok ? "bg-teal-600" : "bg-rose-600")
+        }
+      >
+        <Text class="text-white text-xs font-bold leading-none">{status.ok ? "✓" : "!"}</Text>
+      </View>
+      <Text
+        class={
+          "text-sm flex-1 " +
+          (status.ok ? "text-teal-800 dark:text-teal-300" : "text-rose-700 dark:text-rose-300")
+        }
+      >
+        {status.text}
+      </Text>
+    </View>
+  )
+}
 export function settings(name: string) {
   if (name === "首次设置") {
     const step = m.step || 0
@@ -615,20 +787,8 @@ export function settings(name: string) {
           ["01   绑定账号", "02   连接下载器", "03   辅种偏好", "04   检查与预演"][step],
           "按需填写，可随时返回。新建配置默认关闭自动巡检。",
         )}
-        {[
-          () => account(true),
-          () => downloader(true),
-          () => policy(),
-          () => (
-            <View class={panel}>
-              {heading(
-                "上线前检查",
-                "验证站点、下载器、文件访问与存储权限。预演会更新本地缓存，不会添加任务。",
-              )}
-              {button("检查全部连接", () => diagnostics())}
-            </View>
-          ),
-        ][step]()}
+        {[() => account(true), () => downloader(true), () => policy(), wizardSummary][step]()}
+        {wizardFeedback(step)}
         <View class={row}>
           {step
             ? button("上一步", () => {
@@ -639,6 +799,14 @@ export function settings(name: string) {
           {step === 0 ? button("验证", verifyAccount, "plain", isAccountVerified()) : null}
           {step === 1
             ? button("测试连接", verifyClients, "plain", isClientsVerified() || !clients().length)
+            : null}
+          {step === 3
+            ? button(
+                "检查全部连接",
+                verifyPreflight,
+                "plain",
+                isPreflightVerified() || !clients().length,
+              )
             : null}
           {step < 3
             ? button(
@@ -651,7 +819,12 @@ export function settings(name: string) {
                 "primary",
                 (step === 0 && !isAccountVerified()) || (step === 1 && !isClientsVerified()),
               )
-            : button("保存并预演", () => save(() => m.preview()), "primary")}
+            : button(
+                "保存并预演",
+                () => save(() => m.preview()),
+                "primary",
+                !isPreflightVerified(),
+              )}
         </View>
       </View>
     )

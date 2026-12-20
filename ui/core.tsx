@@ -63,7 +63,11 @@ export function say(text: string, bad = false, kind?: ToastKind) {
   toasts.update((list) => [...list.slice(-3), { id, text: msg, kind: level }])
   setTimeout(() => dismissToast(id), level === "error" ? 6500 : 4500)
 }
-export async function act(fn: () => any, label = "正在处理…") {
+export async function act(
+  fn: () => any,
+  label = "正在处理…",
+  onError?: (message: string) => void,
+) {
   if (busy()) return
   ;(globalThis as any).document?.activeElement?.blur?.()
   busyLabel.set(label)
@@ -72,7 +76,9 @@ export async function act(fn: () => any, label = "正在处理…") {
   try {
     await fn()
   } catch (e) {
-    say(e instanceof Error ? e.message : String(e), true)
+    const msg = e instanceof Error ? e.message : String(e)
+    say(msg, true)
+    if (onError) onError(msg)
   } finally {
     busy.set(false)
     busyLabel.set("正在处理…")
@@ -280,18 +286,28 @@ export function save(next?: () => void) {
     )
   })
 }
-export function diagnostics(id = "", onSuccess?: () => void) {
-  act(async () => {
-    const r = await api("config/check", { ...payload(), client: id })
-    const rows = r.clients as Data[]
-    for (const c of rows) model.diagnostics[c.client] = c
-    say(
-      "用户 " +
-        r.user_id +
-        " 验证通过 · " +
-        rows.map((c) => c.client + " 共 " + c.tasks + " 项，抽检 " + c.sampled + " 项").join(" / "),
-    )
-    if (onSuccess) onSuccess()
-    refresh()
-  }, "正在测试连接…")
+export function diagnostics(
+  id = "",
+  onSuccess?: (rows: Data[], report: Data) => void,
+  onError?: (message: string) => void,
+) {
+  act(
+    async () => {
+      const r = await api("config/check", { ...payload(), client: id })
+      const rows = r.clients as Data[]
+      for (const c of rows) model.diagnostics[c.client] = c
+      say(
+        "用户 " +
+          r.user_id +
+          " 验证通过 · " +
+          rows
+            .map((c) => c.client + " 共 " + c.tasks + " 项，抽检 " + c.sampled + " 项")
+            .join(" / "),
+      )
+      if (onSuccess) onSuccess(rows, r)
+      refresh()
+    },
+    "正在测试连接…",
+    onError,
+  )
 }

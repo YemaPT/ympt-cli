@@ -98,6 +98,8 @@ m.logout = () => {
   m.step = 0
   m.verifiedAccountSig = ""
   m.verifiedClientsSig = ""
+  m.verifiedPreflightSig = ""
+  m.wizardStatus = {}
   m.diagnostics = {}
   m.logs = []
   dirty.set(false)
