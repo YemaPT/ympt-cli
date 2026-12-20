@@ -12,7 +12,21 @@ fn delay(task: &Schedule) -> Duration {
     task.interval.duration() + Duration::from_millis(seed % (task.jitter.0 + 1))
 }
 fn wait() {
-    thread::sleep(Duration::from_millis(500))
+    #[cfg(feature = "web")]
+    crate::web::wait(Duration::from_millis(500));
+    #[cfg(not(feature = "web"))]
+    thread::sleep(Duration::from_millis(500));
+}
+fn force_reload(reload: &AtomicBool) -> bool {
+    let signal = reload.swap(false, Ordering::Relaxed);
+    #[cfg(feature = "web")]
+    {
+        crate::web::take_reload() || signal
+    }
+    #[cfg(not(feature = "web"))]
+    {
+        signal
+    }
 }
 fn notify(c: &Config, summary: &Value) -> Result<()> {
     send(c, summary, false)
@@ -163,14 +177,15 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
             match validate(&last, home, None) {
                 Ok(cfg) => cfg,
                 Err(e) => {
+                    #[cfg(feature = "web")]
+                    crate::web::reload_failed(&crate::web::revision(&last));
                     diagnose(&e);
                     log("warn", "进入待机，保存 config.yaml 后自动重试");
                     let start = Instant::now();
                     while !STOP.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(60)
                     {
                         wait();
-                        let force = reload.swap(false, Ordering::Relaxed);
-                        if let Some(new) = watch.read(path, &last, force) {
+                        if let Some(new) = watch.read(path, &last, force_reload(&reload)) {
                             last = new;
                             break;
                         }
@@ -294,7 +309,7 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
                 }
             }
             wait();
-            if let Some(new) = watch.read(path, &last, reload.swap(false, Ordering::Relaxed)) {
+            if let Some(new) = watch.read(path, &last, force_reload(&reload)) {
                 last = new;
                 match validate(&last, home, listener.as_ref()) {
                     Ok(candidate) => {
@@ -303,6 +318,8 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
                     }
                     Err(e) => {
                         let _ = fs::remove_file(&marker);
+                        #[cfg(feature = "web")]
+                        crate::web::reload_failed(&crate::web::revision(&last));
                         diagnose(&e);
                         log("warn", "本次修改未生效，继续使用上次有效配置")
                     }

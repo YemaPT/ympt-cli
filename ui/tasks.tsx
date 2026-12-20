@@ -29,7 +29,8 @@ export const states: Data = {
   off: "独立管理",
   active: "配置已加载",
   waiting: "待机 · 等待验证",
-  pending: "新配置尚未生效",
+  reloading: "正在加载新配置",
+  pending: "新配置未生效",
 }
 const names: Data = {
   preview: "辅种预演",

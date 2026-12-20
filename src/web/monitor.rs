@@ -1,5 +1,8 @@
 use super::*;
-use std::sync::atomic::AtomicI64;
+use std::sync::{
+    Condvar,
+    atomic::{AtomicBool, AtomicI64},
+};
 use std::{
     io::{Seek, SeekFrom},
     time::Instant,
@@ -7,12 +10,60 @@ use std::{
 
 static DUE: AtomicI64 = AtomicI64::new(0);
 static LOADED: Mutex<String> = Mutex::new(String::new());
+static FAILED: Mutex<String> = Mutex::new(String::new());
 static REQUEST: Mutex<Option<String>> = Mutex::new(None);
+static RELOAD: AtomicBool = AtomicBool::new(false);
+static WOKEN: AtomicBool = AtomicBool::new(false);
+static WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
 static EVENTS: LazyLock<tokio::sync::watch::Sender<()>> =
     LazyLock::new(|| tokio::sync::watch::channel(()).0);
 static STREAMS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 pub fn changed() {
     let _ = EVENTS.send(());
+}
+fn wake() {
+    if let Ok(mut seq) = WAKE.0.lock() {
+        WOKEN.store(true, Ordering::Release);
+        *seq = seq.wrapping_add(1);
+        WAKE.1.notify_all();
+    }
+}
+pub(super) fn trigger_reload() {
+    RELOAD.store(true, Ordering::Release);
+    if let Ok(mut failed) = FAILED.lock() {
+        failed.clear();
+    }
+    wake();
+    changed();
+}
+pub fn take_reload() -> bool {
+    RELOAD.swap(false, Ordering::AcqRel)
+}
+pub fn reload_failed(source: &str) {
+    if let Ok(mut failed) = FAILED.lock() {
+        source.clone_into(&mut failed);
+    }
+    changed();
+}
+pub fn wait(timeout: Duration) {
+    if STOP.load(Ordering::Relaxed)
+        || RELOAD.load(Ordering::Acquire)
+        || WOKEN.swap(false, Ordering::AcqRel)
+    {
+        return;
+    }
+    let Ok(seq) = WAKE.0.lock() else {
+        std::thread::sleep(timeout);
+        return;
+    };
+    if STOP.load(Ordering::Relaxed)
+        || RELOAD.load(Ordering::Acquire)
+        || WOKEN.swap(false, Ordering::AcqRel)
+    {
+        return;
+    }
+    let _ = WAKE.1.wait_timeout(seq, timeout);
+    WOKEN.store(false, Ordering::Release);
 }
 pub(super) fn events() -> Response {
     use axum::response::{Sse, sse::Event};
@@ -50,12 +101,19 @@ pub fn schedule(due: Option<Instant>, source: &str, valid: bool) -> bool {
         .unwrap_or_default(),
         Ordering::Relaxed,
     );
-    if valid
-        && let Ok(mut loaded) = LOADED.lock()
-        && *loaded != source
-    {
-        source.clone_into(&mut loaded);
-        changed();
+    if valid {
+        if let Ok(mut failed) = FAILED.lock()
+            && !failed.is_empty()
+        {
+            failed.clear();
+            changed();
+        }
+        if let Ok(mut loaded) = LOADED.lock()
+            && *loaded != source
+        {
+            source.clone_into(&mut loaded);
+            changed();
+        }
     }
     let requested = REQUEST.lock().ok().and_then(|mut pending| pending.take());
     valid && due.is_some() && requested.as_deref() == Some(source)
@@ -64,15 +122,18 @@ pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
     let src = settings::read(&app.path)?;
     if matches!(route, "GET status" | "POST daemon/run") {
         let loaded = LOADED.lock().map_err(|_| anyhow::anyhow!("调度状态异常"))?;
+        let failed = FAILED.lock().map_err(|_| anyhow::anyhow!("调度状态异常"))?;
         let rev = settings::revision(&src);
         let status = if !app.daemon {
             "off"
-        } else if loaded.is_empty() {
-            "waiting"
         } else if *loaded == rev && app.home.join("healthy").exists() {
             "active"
-        } else {
+        } else if loaded.is_empty() {
+            "waiting"
+        } else if *failed == rev {
             "pending"
+        } else {
+            "reloading"
         };
         if route == "POST daemon/run" {
             ensure!(
@@ -86,6 +147,7 @@ pub(super) fn read(app: &App, route: &str, body: &Value) -> Result<Value> {
             let mut pending = REQUEST.lock().map_err(|_| anyhow::anyhow!("调度异常"))?;
             ensure!(pending.is_none(), "巡检正在执行");
             *pending = Some(loaded.clone());
+            wake();
             return Ok(json!({"accepted":true}));
         }
         return Ok(

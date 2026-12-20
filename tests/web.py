@@ -519,6 +519,56 @@ class Web(unittest.TestCase):
             self.fail("reload timed out")
         self.assertFalse(self.s.calls["add"])
 
+    def test_instant_reload_and_failure_status(self):
+        self.cfg["daemon"] = {
+            "tasks": {"seed": {"enabled": True, "interval": "1h", "run_on_start": False}}
+        }
+        self.write()
+        self.launch(daemon=True)
+        for _ in range(60):
+            if self.request("status")["daemon"] == "active":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("initial load timed out")
+
+        # Same-length edit within the same second must wake daemon immediately (no 60s stall).
+        cfg = self.request("config")
+        cfg["raw"]["daemon"]["tasks"]["seed"]["interval"] = "2h"
+        cfg["confirm"] = True
+        start = time.monotonic()
+        self.request("config", cfg, "PATCH")
+        for _ in range(60):
+            if self.request("status")["daemon"] == "active":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("same-length reload timed out")
+        self.assertLess(time.monotonic() - start, 3.0)
+
+        # Online validation failure surfaces as "pending", then recovering returns to "active".
+        cfg = self.request("config")
+        cfg["raw"]["yemapt"]["expected_user_id"] = 999999
+        cfg["confirm"] = True
+        self.request("config", cfg, "PATCH")
+        for _ in range(60):
+            if self.request("status")["daemon"] == "pending":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("expected pending status on failed online validation")
+
+        cfg = self.request("config")
+        cfg["raw"]["yemapt"]["expected_user_id"] = 42
+        cfg["confirm"] = True
+        self.request("config", cfg, "PATCH")
+        for _ in range(60):
+            if self.request("status")["daemon"] == "active":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("recovery reload timed out")
+
 
 if __name__ == "__main__":
     unittest.main()

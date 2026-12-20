@@ -20,7 +20,7 @@ mod jobs;
 mod monitor;
 mod settings;
 pub use jobs::progress;
-pub use monitor::{changed, schedule};
+pub use monitor::{changed, reload_failed, schedule, take_reload, wait};
 pub(crate) use settings::revision;
 
 type Assets = HashMap<String, Bytes>;

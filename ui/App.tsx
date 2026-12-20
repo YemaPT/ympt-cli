@@ -259,8 +259,10 @@ function workspace() {
               ) : null,
             )}
             {render(() =>
-              m.state.daemon === "pending" ? (
-                <Text class="text-amber-600">新配置尚未通过在线检查，正在使用上次有效配置。</Text>
+              m.state.daemon === "reloading" ? (
+                <Text class="text-teal-700 dark:text-teal-400">正在验证并加载新配置…</Text>
+              ) : m.state.daemon === "pending" ? (
+                <Text class="text-amber-600">新配置未通过在线检查，正在使用上次有效配置。</Text>
               ) : null,
             )}
             {render(() => content(page()))}
@@ -336,6 +338,8 @@ async function watch() {
     } else if (page() !== "登录") {
       const state = await api("status")
       if (state.daemon !== m.state.daemon || Math.abs(state.next - m.state.next) > 500) {
+        m.state = state
+        refresh()
         await update()
         refresh()
       }

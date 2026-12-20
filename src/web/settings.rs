@@ -316,7 +316,9 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
         }
         atomic(&app.path, &candidate)?;
     }
-    if !app.daemon {
+    if app.daemon {
+        monitor::trigger_reload();
+    } else {
         set_logger(app.log_options, &app.home, &app.path, Some(&cfg))
             .context("已保存配置，但日志设置未生效，请检查主机权限")?;
     }

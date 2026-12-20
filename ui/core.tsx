@@ -231,6 +231,10 @@ export function save(next?: () => void) {
         .join("\n"),
       async () => {
         configure(await api("config", { ...draft, confirm: true }, "PATCH"))
+        try {
+          model.state = await api("status")
+        } catch {}
+        refresh()
         say("配置已保存")
         if (next) setTimeout(next, 0)
       },
