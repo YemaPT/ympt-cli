@@ -869,14 +869,7 @@ impl Config {
         );
         Ok(cfg)
     }
-    pub fn require(&self, ids: &[String]) -> Result<()> {
-        if self.yemapt.auth_key.is_empty() {
-            return Err(ConfigError::field(
-                "yemapt.auth_key",
-                "请填写 yemapt.auth_key 或 auth_key_file",
-            )
-            .into());
-        }
+    pub fn require_clients(&self, ids: &[String]) -> Result<()> {
         ensure!(
             self.clients.iter().any(|c| c.enabled),
             "请至少启用一个 clients 实例"
@@ -888,6 +881,16 @@ impl Config {
             )
         }
         Ok(())
+    }
+    pub fn require(&self, ids: &[String]) -> Result<()> {
+        if self.yemapt.auth_key.is_empty() {
+            return Err(ConfigError::field(
+                "yemapt.auth_key",
+                "请填写 yemapt.auth_key 或 auth_key_file",
+            )
+            .into());
+        }
+        self.require_clients(ids)
     }
 }
 

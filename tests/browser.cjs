@@ -74,16 +74,9 @@ async function test() {
     assert(!(await nextBtn.isDisabled()))
     await click("下一步")
     await click("下一步")
-    // Wizard step 3 shows config summary and disables 保存并预演 until 检查全部连接 passes.
+    // Wizard step 3 shows config summary directly with 保存并预演 enabled (no redundant check button).
     await see("yema-demo (uid:42)")
-    const savePreviewBtn = p.getByRole("button", { name: "保存并预演" }).first()
-    const checkAllBtn = p.getByRole("button", { name: "检查全部连接" }).first()
-    assert(await savePreviewBtn.isDisabled())
-    assert(!(await checkAllBtn.isDisabled()))
-    await click("检查全部连接")
-    await see("检查通过 · 1 项任务，已抽检 1 项")
-    assert(await checkAllBtn.isDisabled())
-    assert(!(await savePreviewBtn.isDisabled()))
+    assert.equal(await text("检查全部连接").count(), 0)
     await click("保存并预演")
     await see("确认保存配置")
     // Verify confirm modal is vertically centered in viewport (not stuck at top).

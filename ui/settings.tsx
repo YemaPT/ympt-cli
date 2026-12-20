@@ -455,36 +455,7 @@ function verifyClients() {
       setWizardStatus(1, true, formatClientCheck(rows))
     },
     (err) => setWizardStatus(1, false, err),
-  )
-}
-function preflightSignature(): string {
-  return JSON.stringify({
-    yemapt: get("yemapt"),
-    clients: clients(),
-    seed: get("seed"),
-  })
-}
-function isPreflightVerified(): boolean {
-  return (
-    clients().length > 0 &&
-    Boolean(m.verifiedPreflightSig) &&
-    m.verifiedPreflightSig === preflightSignature()
-  )
-}
-function verifyPreflight() {
-  if (!clients().length) {
-    const msg = t("请先添加一个下载器")
-    setWizardStatus(3, false, msg)
-    say(msg, true)
-    return
-  }
-  diagnostics(
-    "",
-    (rows) => {
-      m.verifiedPreflightSig = preflightSignature()
-      setWizardStatus(3, true, formatClientCheck(rows))
-    },
-    (err) => setWizardStatus(3, false, err),
+    true,
   )
 }
 export function account(wizard = false) {
@@ -637,7 +608,9 @@ export function downloader(wizard = false) {
           ) : null}
           {fold("数据目录", () => mapping(base + ".data_path_mappings", "文件路径映射"))}
           {wizard ? null : (
-            <View class={row}>{button("测试连接", () => diagnostics(c.id), "primary")}</View>
+            <View class={row}>
+              {button("测试连接", () => diagnostics(c.id, undefined, undefined, true), "primary")}
+            </View>
           )}
         </View>
       ) : (
@@ -684,10 +657,7 @@ function wizardSummary() {
   return (
     <View class="gap-4">
       <View class={panel}>
-        {heading(
-          "上线前检查",
-          "核对以下重点配置，点击下方「检查全部连接」通过后即可保存并预演。",
-        )}
+        {heading("重点配置摘要", "核对以下重点配置，确认无误后点击「保存并预演」。")}
         <View class="gap-1">
           <Text class={"text-sm font-semibold " + ink}>{t("YemaPT 账号")}</Text>
           {summaryItem(
@@ -800,14 +770,6 @@ export function settings(name: string) {
           {step === 1
             ? button("测试连接", verifyClients, "plain", isClientsVerified() || !clients().length)
             : null}
-          {step === 3
-            ? button(
-                "检查全部连接",
-                verifyPreflight,
-                "plain",
-                isPreflightVerified() || !clients().length,
-              )
-            : null}
           {step < 3
             ? button(
                 "下一步",
@@ -819,12 +781,7 @@ export function settings(name: string) {
                 "primary",
                 (step === 0 && !isAccountVerified()) || (step === 1 && !isClientsVerified()),
               )
-            : button(
-                "保存并预演",
-                () => save(() => m.preview()),
-                "primary",
-                !isPreflightVerified(),
-              )}
+            : button("保存并预演", () => save(() => m.preview()), "primary")}
         </View>
       </View>
     )

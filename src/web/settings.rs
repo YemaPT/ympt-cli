@@ -301,6 +301,13 @@ pub(super) fn change(app: &App, route: &str, mut body: Value) -> Result<Value> {
                 .map(String::from)
                 .into_iter()
                 .collect();
+            if body["clientsOnly"] == true {
+                cfg.require_clients(&ids)?;
+                let report = Sessions::open(&cfg, &ids, true)?
+                    .check_clients()
+                    .context("下载器检查失败，请核对地址、凭据和种子路径映射")?;
+                return Ok(report);
+            }
             cfg.require(&ids)?;
             let report = Sessions::open(&cfg, &ids, true)?
                 .check()

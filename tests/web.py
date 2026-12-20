@@ -102,6 +102,12 @@ class Web(unittest.TestCase):
         acct = self.request("account", cfg)
         self.assertEqual(acct["user_id"], 42)
         self.assertEqual(acct["username"], "yema-demo")
+        site_calls = self.s.calls["fetchBasicInfo.json"]
+        only_cfg = json.loads(json.dumps(cfg))
+        only_cfg["raw"]["yemapt"]["auth_key"] = ""
+        only_cfg["clientsOnly"] = True
+        self.assertEqual(self.request("config/check", only_cfg)["clients"][0]["tasks"], 1)
+        self.assertEqual(self.s.calls["fetchBasicInfo.json"], site_calls)
         self.assertEqual(self.request("config/check", cfg)["clients"][0]["tasks"], 1)
         cfg["raw"]["seed"]["policy"]["category"] = "web"
         cfg["confirm"] = True

@@ -220,8 +220,8 @@ const EN: Record<string, string> = {
   上线前检查: "Pre-flight Check",
   "验证站点、下载器、文件访问与存储权限。预演会更新本地缓存，不会添加任务。":
     "Verify site, downloaders, file access and storage. Preview updates cache without adding torrents.",
-  "核对以下重点配置，点击下方「检查全部连接」通过后即可保存并预演。":
-    "Review the key settings below, then run Check All Connections before saving and previewing.",
+  "核对以下重点配置，确认无误后点击「保存并预演」。":
+    "Review the key settings below, then click Save & Preview.",
   重点配置摘要: "Configuration Summary",
   已配置: "Configured",
   未配置: "Not configured",

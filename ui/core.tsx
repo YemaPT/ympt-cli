@@ -290,19 +290,20 @@ export function diagnostics(
   id = "",
   onSuccess?: (rows: Data[], report: Data) => void,
   onError?: (message: string) => void,
+  clientsOnly = false,
 ) {
   act(
     async () => {
-      const r = await api("config/check", { ...payload(), client: id })
+      const r = await api("config/check", { ...payload(), client: id, clientsOnly })
       const rows = r.clients as Data[]
       for (const c of rows) model.diagnostics[c.client] = c
+      const summary = rows
+        .map((c) => c.client + " 共 " + c.tasks + " 项，抽检 " + c.sampled + " 项")
+        .join(" / ")
       say(
-        "用户 " +
-          r.user_id +
-          " 验证通过 · " +
-          rows
-            .map((c) => c.client + " 共 " + c.tasks + " 项，抽检 " + c.sampled + " 项")
-            .join(" / "),
+        clientsOnly || !r.user_id
+          ? "下载器检查通过 · " + summary
+          : "用户 " + r.user_id + " 验证通过 · " + summary,
       )
       if (onSuccess) onSuccess(rows, r)
       refresh()

@@ -55,8 +55,7 @@ impl<'a> Sessions<'a> {
             missing,
         })
     }
-    pub fn check(&self) -> Result<Value> {
-        let uid = self.api.user()?;
+    fn check_client_sessions(&self) -> Result<(Vec<Value>, BTreeSet<String>)> {
         let mut clients = vec![];
         let mut hashes = BTreeSet::new();
         for b in &self.clients {
@@ -89,13 +88,23 @@ impl<'a> Sessions<'a> {
                 if let Some(probe) = &probe {
                     crate::links::probe_source(b.c, probe.path(), t, &files)?;
                 }
-                sampled += 1
+                sampled += 1;
             }
             if let Some(probe) = probe {
                 probe.close().context("link_dir 测试目录清理失败")?;
             }
             clients.push(json!({"client":b.c.id,"sampled":sampled,"tasks":tasks.len()}));
         }
+        Ok((clients, hashes))
+    }
+    #[cfg(feature = "web")]
+    pub fn check_clients(&self) -> Result<Value> {
+        let (clients, _) = self.check_client_sessions()?;
+        Ok(json!({"ok":true,"clients":clients}))
+    }
+    pub fn check(&self) -> Result<Value> {
+        let uid = self.api.user()?;
+        let (clients, mut hashes) = self.check_client_sessions()?;
         if hashes.is_empty() {
             hashes.insert("0".repeat(40));
         }
