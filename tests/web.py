@@ -303,6 +303,43 @@ class Web(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("管理账号文件损坏", p.stderr.decode())
 
+    def test_network_urls(self):
+        env = dict(self.env, YMPT_WEB_TOKEN=secrets.token_hex(32))
+        p = subprocess.Popen(
+            [it.BIN, "web", "--listen", "0.0.0.0:0"],
+            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            encoding="utf-8",
+            env=env,
+        )
+
+        def stop():
+            p.terminate()
+            try:
+                p.wait(6)
+            finally:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+                p.stderr.close()
+
+        self.addCleanup(stop)
+        first = p.stderr.readline()
+        self.assertIn("YMPT Web http://127.0.0.1:", first)
+        port = first.split()[-1].rsplit(":", 1)[1]
+        second = p.stderr.readline()
+        if "其他访问地址：" in second:
+            extra = p.stderr.readline().strip()
+            self.assertTrue(extra.startswith("http://"), extra)
+            url = extra.split()[0]
+            self.assertTrue(url.endswith(":" + port), extra)
+            self.assertNotIn("127.0.0.1", url)
+            self.assertNotIn("198.18.", url)
+            with urllib.request.urlopen(url, timeout=4) as r:
+                self.assertIn(b"YMPT", r.read())
+        else:
+            self.assertIn("未检测到其他可用网络地址", second)
+
     def test_setup(self):
         self.path.unlink()
         self.launch(daemon=True)

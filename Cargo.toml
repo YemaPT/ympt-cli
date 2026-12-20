@@ -14,13 +14,14 @@ repository = "https://github.com/YemaPT/ympt-cli"
 
 [features]
 default = ["web"]
-web = ["dep:ring", "dep:axum", "dep:futures-util", "dep:getrandom", "tokio/sync"]
+web = ["dep:ring", "dep:axum", "dep:futures-util", "dep:getrandom", "dep:if-addrs", "tokio/sync"]
 
 [dependencies]
 ring = {version="0.17", optional=true}
 futures-util = {version="0.3", optional=true, default-features=false, features=["std"]}
 axum = {version="0.8", optional=true, default-features=false, features=["http1","tokio","json"]}
 getrandom = {version="0.4", optional=true}
+if-addrs = {version="0.16", optional=true}
 anyhow = "1"
 flate2 = "1"
 tar = {version="0.4", default-features=false}

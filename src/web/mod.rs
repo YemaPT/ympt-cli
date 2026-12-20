@@ -7,7 +7,13 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use std::{collections::HashMap, io::Read, net::SocketAddr, thread, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    thread,
+    time::Duration,
+};
 
 mod auth;
 mod jobs;
@@ -97,7 +103,11 @@ async fn handle(app: Arc<App>, req: Request) -> Response {
         origin.split_once("://").is_some_and(|(_, h)| h == host)
     } else {
         host.parse::<SocketAddr>().is_ok()
-            || host.parse::<std::net::IpAddr>().is_ok()
+            || host.parse::<IpAddr>().is_ok()
+            || host
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|s| s.parse::<Ipv6Addr>().is_ok())
             || host == "localhost"
             || host
                 .strip_prefix("localhost:")
@@ -206,6 +216,136 @@ impl App {
     }
 }
 
+struct InterfaceEndpoint {
+    name: String,
+    ip: IpAddr,
+    up: bool,
+    p2p: bool,
+}
+
+fn format_http_url(ip: IpAddr, port: u16) -> String {
+    match (ip, port) {
+        (IpAddr::V4(v4), 80) => format!("http://{v4}"),
+        (IpAddr::V4(v4), _) => format!("http://{v4}:{port}"),
+        (IpAddr::V6(v6), 80) => format!("http://[{v6}]"),
+        (IpAddr::V6(v6), _) => format!("http://[{v6}]:{port}"),
+    }
+}
+
+fn is_cgnat(v4: Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    a == 100 && (b & 0xc0) == 64
+}
+
+fn is_ula(v6: Ipv6Addr) -> bool {
+    (v6.segments()[0] & 0xfe00) == 0xfc00
+}
+
+fn usable_ip(listen: IpAddr, ip: IpAddr) -> bool {
+    match (listen, ip) {
+        (IpAddr::V4(_), IpAddr::V4(v4)) => {
+            let [a, b, ..] = v4.octets();
+            !v4.is_loopback()
+                && !v4.is_unspecified()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_multicast()
+                && !v4.is_documentation()
+                && a != 0
+                && a < 240
+                && !(a == 198 && (b & 0xfe) == 18)
+        }
+        (IpAddr::V6(_), IpAddr::V6(v6)) => {
+            let [s0, s1, s2, s3, ..] = v6.segments();
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                && (s0 & 0xffc0) != 0xfe80
+                && !(s0 == 0x2001 && s1 == 0x0db8)
+                && v6.to_ipv4_mapped().is_none()
+                && !(s0 == 0x0100 && s1 == 0 && s2 == 0 && s3 == 0)
+        }
+        _ => false,
+    }
+}
+
+fn is_virtual_bridge(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.starts_with("docker")
+        || lower.starts_with("virbr")
+        || lower.starts_with("podman")
+        || lower.starts_with("cni")
+        || lower.starts_with("flannel")
+        || lower.starts_with("veth")
+        || lower.starts_with("vmnet")
+        || lower.starts_with("vboxnet")
+        || lower.starts_with("bridge")
+        || lower.starts_with("vethernet (wsl")
+        || lower.starts_with("vethernet (default switch")
+        || lower
+            .strip_prefix("br-")
+            .is_some_and(|rest| rest.len() >= 6 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn ip_rank(ep: &InterfaceEndpoint) -> (u8, u8, &str, IpAddr) {
+    let (tier, sub) = if is_virtual_bridge(&ep.name) {
+        (3, 0)
+    } else if ep.p2p {
+        (2, 0)
+    } else {
+        match ep.ip {
+            IpAddr::V4(v4) if v4.is_private() => {
+                let sub = match v4.octets()[0] {
+                    192 => 0,
+                    10 => 1,
+                    _ => 2,
+                };
+                (0, sub)
+            }
+            IpAddr::V4(v4) if is_cgnat(v4) => (2, 1),
+            IpAddr::V4(_) => (1, 0),
+            IpAddr::V6(v6) if is_ula(v6) => (2, 1),
+            IpAddr::V6(_) => (1, 0),
+        }
+    };
+    (tier, sub, ep.name.as_str(), ep.ip)
+}
+
+fn collect_accessible_urls(
+    listen: SocketAddr,
+    interfaces: Vec<InterfaceEndpoint>,
+) -> Vec<(String, String)> {
+    let mut usable: Vec<InterfaceEndpoint> = interfaces
+        .into_iter()
+        .filter(|ep| ep.up && usable_ip(listen.ip(), ep.ip))
+        .collect();
+    usable.sort_by(|a, b| ip_rank(a).cmp(&ip_rank(b)));
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+    for ep in usable {
+        if seen.insert(ep.ip) {
+            urls.push((format_http_url(ep.ip, listen.port()), ep.name));
+        }
+    }
+    urls
+}
+
+fn local_urls(listen: SocketAddr) -> Vec<(String, String)> {
+    let Ok(ifaces) = if_addrs::get_if_addrs() else {
+        return Vec::new();
+    };
+    let endpoints = ifaces
+        .into_iter()
+        .map(|iface| InterfaceEndpoint {
+            up: iface.is_oper_up(),
+            p2p: iface.is_p2p(),
+            ip: iface.ip(),
+            name: iface.name,
+        })
+        .collect();
+    collect_accessible_urls(listen, endpoints)
+}
+
 fn browse(origin: &str) {
     #[cfg(target_os = "macos")]
     let mut cmd = std::process::Command::new("open");
@@ -235,18 +375,24 @@ pub fn serve(
     let addr = socket.local_addr()?;
     socket.set_nonblocking(true)?;
     let pinned = std::env::var("YMPT_WEB_ORIGIN").ok();
-    let origin = pinned.clone().unwrap_or_else(|| {
-        if addr.ip().is_unspecified() {
-            format!("http://127.0.0.1:{}", addr.port())
+    let origin = if let Some(ref pinned) = pinned {
+        let url = reqwest::Url::parse(pinned)?;
+        ensure!(
+            matches!(url.scheme(), "http" | "https")
+                && url.origin().ascii_serialization() == *pinned,
+            "YMPT_WEB_ORIGIN 需要完整来源，例如 https://ympt.example.org，末尾不加斜杠"
+        );
+        pinned.clone()
+    } else if addr.ip().is_unspecified() {
+        let local: IpAddr = if addr.is_ipv6() {
+            Ipv6Addr::LOCALHOST.into()
         } else {
-            format!("http://{addr}")
-        }
-    });
-    let url = reqwest::Url::parse(&origin)?;
-    ensure!(
-        matches!(url.scheme(), "http" | "https") && url.origin().ascii_serialization() == origin,
-        "YMPT_WEB_ORIGIN 需要完整来源，例如 https://ympt.example.org，末尾不加斜杠"
-    );
+            Ipv4Addr::LOCALHOST.into()
+        };
+        format_http_url(local, addr.port())
+    } else {
+        format_http_url(addr.ip(), addr.port())
+    };
     if daemon.is_some() && !path.exists() {
         init::save(path, settings::EMPTY, false)?;
     }
@@ -290,7 +436,19 @@ pub fn serve(
         })?;
     eprintln!("YMPT Web {origin}");
     if addr.ip().is_unspecified() {
-        eprintln!("正在监听 {addr}，可通过本机的局域网 IP 访问");
+        if state.origin.is_some() {
+            eprintln!("正在监听 {addr}");
+        } else {
+            let extras = local_urls(addr);
+            if extras.is_empty() {
+                eprintln!("正在监听 {addr}，未检测到其他可用网络地址");
+            } else {
+                eprintln!("其他访问地址：");
+                for (url, iface) in extras {
+                    eprintln!("  {url} ({iface})");
+                }
+            }
+        }
     }
     if open {
         browse(&origin)
@@ -307,4 +465,94 @@ pub fn serve(
         .map_err(|_| anyhow::anyhow!("Web 服务中断"))??;
     jobs::finish(&state)?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ep(name: &str, ip: &str, up: bool, p2p: bool) -> Result<InterfaceEndpoint> {
+        Ok(InterfaceEndpoint {
+            name: name.into(),
+            ip: ip.parse()?,
+            up,
+            p2p,
+        })
+    }
+
+    #[test]
+    fn filters_and_ranks_ipv4_endpoints() -> Result<()> {
+        let listen: SocketAddr = "0.0.0.0:28732".parse()?;
+        let urls = collect_accessible_urls(
+            listen,
+            vec![
+                ep("lo0", "127.0.0.1", true, false)?,
+                ep("en1", "169.254.1.5", true, false)?,
+                ep("utun4", "198.18.0.1", true, true)?,
+                ep("en2", "192.168.1.50", false, false)?,
+                ep("doc0", "192.0.2.10", true, false)?,
+                ep("docker0", "172.17.0.1", true, false)?,
+                ep("br-a1b2c3d4e5f6", "172.18.0.1", true, false)?,
+                ep("tailscale0", "100.88.1.2", true, true)?,
+                ep("eth1", "203.0.114.5", true, false)?,
+                ep("br0", "10.0.0.8", true, false)?,
+                ep("en0", "192.168.10.209", true, false)?,
+                ep("en0-dup", "192.168.10.209", true, false)?,
+                ep("en0", "2408:8207::1", true, false)?,
+            ],
+        );
+        assert_eq!(
+            urls,
+            vec![
+                ("http://192.168.10.209:28732".into(), "en0".into()),
+                ("http://10.0.0.8:28732".into(), "br0".into()),
+                ("http://203.0.114.5:28732".into(), "eth1".into()),
+                ("http://100.88.1.2:28732".into(), "tailscale0".into()),
+                ("http://172.18.0.1:28732".into(), "br-a1b2c3d4e5f6".into()),
+                ("http://172.17.0.1:28732".into(), "docker0".into()),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn filters_and_formats_ipv6_endpoints() -> Result<()> {
+        let listen: SocketAddr = "[::]:28732".parse()?;
+        let urls = collect_accessible_urls(
+            listen,
+            vec![
+                ep("lo0", "::1", true, false)?,
+                ep("en0", "fe80::1234", true, false)?,
+                ep("en0", "2001:db8::1", true, false)?,
+                ep("en0", "::ffff:192.168.1.1", true, false)?,
+                ep("en0", "192.168.10.209", true, false)?,
+                ep("tailscale0", "fd7a:115c:a1e0::1", true, true)?,
+                ep("en0", "2408:8207::10", true, false)?,
+            ],
+        );
+        assert_eq!(
+            urls,
+            vec![
+                ("http://[2408:8207::10]:28732".into(), "en0".into()),
+                (
+                    "http://[fd7a:115c:a1e0::1]:28732".into(),
+                    "tailscale0".into()
+                ),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn omits_default_http_port() -> Result<()> {
+        assert_eq!(
+            format_http_url("192.168.10.209".parse()?, 80),
+            "http://192.168.10.209"
+        );
+        assert_eq!(
+            format_http_url("2408:8207::10".parse()?, 80),
+            "http://[2408:8207::10]"
+        );
+        Ok(())
+    }
 }
