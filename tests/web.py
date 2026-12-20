@@ -19,7 +19,7 @@ class Web(unittest.TestCase):
 
     def launch(self, daemon=False, username="admin", password="adminadmin"):
         self.token = ""
-        args = ["daemon", "--web"] if daemon else ["web"]
+        args = ["daemon"] if daemon else ["web"]
         self.proc = p = subprocess.Popen(
             [it.BIN, *args, "--listen", "127.0.0.1:0"],
             stderr=subprocess.PIPE,
@@ -339,6 +339,56 @@ class Web(unittest.TestCase):
                 self.assertIn(b"YMPT", r.read())
         else:
             self.assertIn("未检测到其他可用网络地址", second)
+
+    def test_listen_options(self):
+        env = dict(self.env, YMPT_WEB_LISTEN="127.0.0.1:0")
+        p = subprocess.Popen(
+            [it.BIN, "web"],
+            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            encoding="utf-8",
+            env=env,
+        )
+        try:
+            line = p.stderr.readline()
+            if "默认管理密码" in line:
+                line = p.stderr.readline()
+            self.assertIn("YMPT Web http://127.0.0.1:", line)
+            with urllib.request.urlopen(line.split()[-1], timeout=4) as r:
+                self.assertIn(b"YMPT", r.read())
+        finally:
+            p.terminate()
+            p.wait(6)
+            p.stderr.close()
+
+        # -p overrides port from --listen / YMPT_WEB_LISTEN, and --health works even when YMPT_WEB_LISTEN is set.
+        p = subprocess.Popen(
+            [it.BIN, "web", "--listen", "127.0.0.1:28732", "-p", "0"],
+            stderr=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            encoding="utf-8",
+            env=self.env,
+        )
+        try:
+            line = p.stderr.readline()
+            if "默认管理密码" in line:
+                line = p.stderr.readline()
+            self.assertIn("YMPT Web http://127.0.0.1:", line)
+            self.assertNotIn(":28732", line)
+        finally:
+            p.terminate()
+            p.wait(6)
+            p.stderr.close()
+
+        health = subprocess.run(
+            [it.BIN, "daemon", "--health"],
+            env=env,
+            timeout=5,
+            capture_output=True,
+            encoding="utf-8",
+        )
+        self.assertNotEqual(health.returncode, 0)
+        self.assertNotIn("cannot be used with", health.stderr)
 
     def test_setup(self):
         self.path.unlink()

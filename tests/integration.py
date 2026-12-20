@@ -1077,7 +1077,7 @@ class TestCLI(unittest.TestCase):
                 return err.code
 
         with subprocess.Popen(
-            [BIN, "daemon", "--json", "-vv"],
+            [BIN, "daemon", "--no-web", "--json", "-vv"],
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1218,20 +1218,20 @@ class TestCLI(unittest.TestCase):
     def test_daemon(self):
         self.path.unlink()
         self.env.pop("YEMAPT_AUTH_KEY")
-        cmd = [BIN, "daemon", "--once-now"]
+        cmd = [BIN, "daemon", "--no-web"]
         with subprocess.Popen(
             cmd, env=self.env, stderr=subprocess.PIPE, stdout=subprocess.PIPE
         ) as proc:
             try:
                 self.until(self.path.exists)
                 self.cli("daemon", "--health", code=1)
-                self.cli("daemon", code=1)
+                self.cli("daemon", "--no-web", code=1)
                 self.cfg["logging"] = {"file_dir": str(self.home / "new-logs")}
                 self.cfg["daemon"] = {
                     "webhook": "http://notification.invalid/webhook",
                     "notify_proxy": self.url,
                     "tasks": {
-                        "seed": {"interval": "1h", "jitter": 0, "run_on_start": False}
+                        "seed": {"interval": "1h", "jitter": 0, "run_on_start": True}
                     },
                 }
                 self.write()
@@ -1265,7 +1265,7 @@ class TestCLI(unittest.TestCase):
         self.s.transient = True
         self.write()
         with subprocess.Popen(
-            [BIN, "daemon"],
+            [BIN, "daemon", "--no-web"],
             env=self.env,
             stderr=subprocess.PIPE,
             stdout=subprocess.PIPE,

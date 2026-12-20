@@ -17,6 +17,7 @@ COPY --from=runtime /rootfs/ /
 COPY --from=build /ympt /usr/local/bin/ympt
 ENV HOME=/root YMPT_HOME=/root/.ympt PATH=/usr/local/bin
 VOLUME ["/root/.ympt"]
+EXPOSE 28732
 HEALTHCHECK --interval=30s --timeout=5s --retries=2 CMD ["/usr/local/bin/ympt","daemon","--health","--quiet"]
 ENTRYPOINT ["/usr/local/bin/ympt"]
 CMD ["daemon"]

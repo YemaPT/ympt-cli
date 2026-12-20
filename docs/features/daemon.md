@@ -16,7 +16,7 @@ daemon:
 ympt daemon
 ```
 
-此命令保持前台运行。`interval` 控制周期，`jitter` 为多实例错开执行时间。`run_on_start` 控制启动时是否执行。需要立即运行一轮并继续常驻时用 `ympt daemon --once-now`。只想执行一次时用 `ympt seed`。
+此命令保持前台运行，并默认启动 [Web 管理台](../guide/web.md)（`0.0.0.0:28732`）。不需要 Web 时使用 `ympt daemon --no-web`；调整端口可用 `-p 28733`、`--listen` 或环境变量 `YMPT_WEB_LISTEN`。`interval` 控制周期，`jitter` 为多实例错开执行时间，`run_on_start` 控制启动时是否立即执行。只想手动执行一次时用 `ympt seed`。
 
 ## 值守与恢复
 

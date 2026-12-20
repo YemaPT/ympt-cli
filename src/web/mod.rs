@@ -368,7 +368,7 @@ pub fn serve(
     path: &Path,
     addr: SocketAddr,
     open: bool,
-    daemon: Option<bool>,
+    daemon: bool,
 ) -> Result<()> {
     let auth = auth::Auth::load(home)?;
     let socket = std::net::TcpListener::bind(addr).context("管理端口监听失败")?;
@@ -393,10 +393,10 @@ pub fn serve(
     } else {
         format_http_url(addr.ip(), addr.port())
     };
-    if daemon.is_some() && !path.exists() {
+    if daemon && !path.exists() {
         init::save(path, settings::EMPTY, false)?;
     }
-    if daemon.is_none()
+    if !daemon
         && let Ok(src) = settings::read(path)
         && let Ok(c) = Config::parse(&src)
     {
@@ -410,7 +410,7 @@ pub fn serve(
         origin: pinned,
         workers: Arc::new(tokio::sync::Semaphore::new(8)),
         jobs: Mutex::new(jobs::Queue::default()),
-        daemon: daemon.is_some(),
+        daemon,
         log_options: cli.into(),
     });
     let app = Router::new().fallback(dispatch).with_state(state.clone());
@@ -453,8 +453,8 @@ pub fn serve(
     if open {
         browse(&origin)
     }
-    let result = if let Some(once) = daemon {
-        let res = daemon::serve(cli, home, path, once, false);
+    let result = if daemon {
+        let res = daemon::serve(cli, home, path, false);
         STOP.store(true, Ordering::Relaxed);
         res
     } else {
@@ -552,6 +552,17 @@ mod tests {
         assert_eq!(
             format_http_url("2408:8207::10".parse()?, 80),
             "http://[2408:8207::10]"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resolves_listen_and_port_override() -> Result<()> {
+        assert_eq!(web_listen(None, None)?, "0.0.0.0:28732".parse()?);
+        assert_eq!(web_listen(None, Some(28733))?, "0.0.0.0:28733".parse()?);
+        assert_eq!(
+            web_listen(Some("127.0.0.1:28732".parse()?), Some(28734))?,
+            "127.0.0.1:28734".parse()?
         );
         Ok(())
     }

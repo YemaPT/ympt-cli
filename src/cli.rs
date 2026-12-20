@@ -30,21 +30,29 @@ pub enum Command {
     /// 启动浏览器管理界面，不运行自动巡检
     #[cfg(feature = "web")]
     Web {
-        #[arg(long, default_value = WEB_LISTEN)]
-        listen: std::net::SocketAddr,
+        /// 监听地址，如 0.0.0.0:28732 或 127.0.0.1:28733
+        #[arg(long, env = "YMPT_WEB_LISTEN", value_name = "ADDR")]
+        listen: Option<std::net::SocketAddr>,
+        /// 指定监听端口，覆盖监听地址中的端口
+        #[arg(short = 'p', long)]
+        port: Option<u16>,
         #[arg(long)]
         open: bool,
     },
-    /// 按配置定期执行，支持热加载
+    /// 按配置定期执行，默认同时开启 Web 管理台
     Daemon {
+        /// 不启动 Web 管理台，仅运行自动巡检
         #[cfg(feature = "web")]
         #[arg(long, conflicts_with = "health")]
-        web: bool,
+        no_web: bool,
+        /// Web 管理台监听地址，如 0.0.0.0:28732 或 127.0.0.1:28733
         #[cfg(feature = "web")]
-        #[arg(long, requires = "web")]
+        #[arg(long, env = "YMPT_WEB_LISTEN", value_name = "ADDR")]
         listen: Option<std::net::SocketAddr>,
-        #[arg(long)]
-        once_now: bool,
+        /// 指定 Web 管理台监听端口，覆盖监听地址中的端口
+        #[cfg(feature = "web")]
+        #[arg(short = 'p', long, conflicts_with_all = ["no_web", "health"])]
+        port: Option<u16>,
         #[arg(long, hide = true)]
         health: bool,
     },
@@ -194,3 +202,18 @@ impl SeedArgs {
 
 #[cfg(feature = "web")]
 pub const WEB_LISTEN: &str = "0.0.0.0:28732";
+
+#[cfg(feature = "web")]
+pub fn web_listen(
+    listen: Option<std::net::SocketAddr>,
+    port: Option<u16>,
+) -> anyhow::Result<std::net::SocketAddr> {
+    let mut addr = match listen {
+        Some(addr) => addr,
+        None => WEB_LISTEN.parse()?,
+    };
+    if let Some(p) = port {
+        addr.set_port(p);
+    }
+    Ok(addr)
+}

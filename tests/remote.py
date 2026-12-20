@@ -99,7 +99,7 @@ class TestRemote(unittest.TestCase):
         self.cfg["daemon"] = {"tasks": {"seed": {"interval": "2s", "jitter": 0}}}
         self.write()
         with subprocess.Popen(
-            [it.BIN, "daemon", "--json"],
+            [it.BIN, "daemon", "--no-web", "--json"],
             env=self.env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

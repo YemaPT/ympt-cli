@@ -1,9 +1,0 @@
-# docker compose -f compose.yaml -f compose.web.yaml up -d
-services:
-  ympt:
-    command: ["daemon", "--web"]
-    ports:
-      - "28732:28732"
-    environment:
-      YMPT_WEB_TOKEN:
-      YMPT_WEB_ORIGIN:

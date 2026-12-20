@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as home:
                 commands.update(re.findall(r"^ympt (.+)$", body, re.MULTILINE))
         commands.update(
             re.findall(
-                r"`ympt ((?:seed|config|cache|daemon|upgrade|man|completions|--help|--version)\b[^`\n]*)`",
+                r"`ympt ((?:seed|config|cache|daemon|web|upgrade|man|completions|--help|--version)\b[^`\n]*)`",
                 text,
             )
         )

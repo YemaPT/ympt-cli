@@ -4,8 +4,8 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `ympt web --open` | 启动[Web 管理台](../guide/web.md)，默认监听 `0.0.0.0:28732` |
-| `ympt daemon --web` | 同时运行管理台和自动巡检，沿用已有调度策略 |
+| `ympt web --open` | 仅启动[Web 管理台](../guide/web.md)（不跑定时巡检），默认监听 `0.0.0.0:28732`，可用 `-p` / `--listen` / `YMPT_WEB_LISTEN` 调整 |
+| `ympt daemon` | 前台常驻，同时运行自动巡检与 Web 管理台；加 `--no-web` 关闭管理台 |
 | `ympt config` | 显示配置、数据库和日志路径及脱敏生效配置。`--reveal` 显示敏感值 |
 | `ympt config init --template --full -o full.yaml` | 输出带中文注释的[完整配置](https://github.com/YemaPT/ympt-cli/blob/main/examples/full.yaml)，包含示例地址和局部覆盖 |
 | `ympt config init --from-legacy ~/.yema` | 转换旧版 setting.json，合并 infoPieces.cache 和 qb_torrent.cache 的有效分片记录，保留旧目录 |
@@ -19,7 +19,6 @@
 | `ympt cache` | 查看三级缓存、条目过期统计、数据库体积和历史记录数 |
 | `ympt cache clear` | 删除过期及长期未见记录、按容量淘汰并执行 VACUUM |
 | `ympt cache clear --pt-miss` | 仅清理未收录记录。`--pt` 清理所有站点查询，`--all` 清理三级缓存，均保留历史 |
-| `ympt daemon --once-now` | 前台常驻，立即运行一次已启用任务，随后按配置调度 |
 | `ympt completions bash` | 输出补全脚本，支持 bash、zsh、fish、powershell 和 elvish |
 | `ympt man` | 输出可保存为 ympt.1 的手册 |
 | `ympt upgrade --check` | 检查版本并尝试获取更新说明，不修改可执行文件。已签名正式版仅用 GitHub API 补充同标签说明，获取失败时 `notes` 为空 |

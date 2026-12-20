@@ -566,7 +566,7 @@ export function settings(name: string) {
       <View class={panel}>
         {heading(
           "定时任务",
-          "使用 ympt daemon --web 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。",
+          "使用 ympt daemon 启动调度。开启后会自动写入下载器。暂停周期任务不影响已配置的回调。",
         )}
         {fields("daemon.tasks.seed", "enabled interval jitter run_on_start")}
         <View class={row}>

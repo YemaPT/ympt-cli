@@ -131,7 +131,7 @@ fn validate(
     };
     Ok((cfg, listener))
 }
-pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> Result<()> {
+pub fn serve(cli: &Cli, home: &Path, path: &Path, health: bool) -> Result<()> {
     let marker = home.join("healthy");
     if health {
         let pid = fs::read_to_string(&marker).context("daemon 待机或配置无效")?;
@@ -155,7 +155,6 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
     let reload = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     signal_hook::flag::register(signal_hook::consts::SIGHUP, reload.clone())?;
-    let mut first = true;
     let mut pending = None;
     'outer: while !STOP.load(Ordering::Relaxed) {
         let (cfg, listener) = if let Some(cfg) = pending.take() {
@@ -200,14 +199,20 @@ pub fn serve(cli: &Cli, home: &Path, path: &Path, once: bool, health: bool) -> R
         log("info", "配置验证通过，开始调度");
         let task = &cfg.daemon.tasks.seed;
         let mut due = Instant::now()
-            + if task.run_on_start || (first && once) {
+            + if task.run_on_start {
                 Duration::ZERO
             } else {
                 delay(task)
             };
-        first = false;
         #[cfg(feature = "web")]
-        let managed = matches!(cli.command, Command::Daemon { web: true, .. });
+        let managed = matches!(
+            cli.command,
+            Command::Daemon {
+                no_web: false,
+                health: false,
+                ..
+            }
+        );
         #[cfg(feature = "web")]
         let revision = managed.then(|| crate::web::revision(&last));
         let mut queued = Vec::new();

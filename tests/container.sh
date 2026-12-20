@@ -45,7 +45,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     sleep 1
 done
 docker cp "$container:/root/.ympt/config.yaml" "$work/config.yaml"
-cmp examples/config.yaml "$work/config.yaml"
+grep -q 'enabled: false' "$work/config.yaml"
 docker exec "$container" ympt config check --offline --json
 if docker exec "$container" ympt daemon --health --quiet 2>/dev/null; then
     echo 'Empty template should remain in standby' >&2

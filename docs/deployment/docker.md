@@ -1,6 +1,6 @@
 # Docker 与 Compose
 
-需要通过浏览器管理时，参考 [Web 管理台与 Compose 覆盖文件](../guide/web.md#docker-与-nas)。以下默认配置只运行守护进程。
+`ympt daemon` 默认同时启动自动巡检和 [Web 管理台](../guide/web.md#docker-与-nas)（监听 `0.0.0.0:28732`）。若只需无头巡检，将 `command` 改为 `["daemon", "--no-web"]` 并移除 `ports`。
 
 ## 使用预构建镜像
 
@@ -11,6 +11,8 @@ services:
   ympt:
     image: ghcr.io/yemapt/ympt-cli:latest
     user: "${YMPT_USER}"
+    ports:
+      - "28732:28732"
     environment:
       TZ: Asia/Shanghai
       YEMAPT_AUTH_KEY: "${YEMAPT_AUTH_KEY}"

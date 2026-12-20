@@ -465,29 +465,21 @@ fn execute(cli: &Cli, code: &mut u8) -> Result<()> {
     fs::create_dir_all(&home)?;
     #[cfg(feature = "web")]
     match cli.command {
-        Command::Web { listen, open } => return web::serve(cli, &home, &path, listen, open, None),
+        Command::Web { listen, port, open } => {
+            return web::serve(cli, &home, &path, web_listen(listen, port)?, open, false);
+        }
         Command::Daemon {
-            web: true,
+            no_web: false,
+            health: false,
             listen,
-            once_now,
-            ..
+            port,
         } => {
-            return web::serve(
-                cli,
-                &home,
-                &path,
-                listen.unwrap_or(WEB_LISTEN.parse()?),
-                false,
-                Some(once_now),
-            );
+            return web::serve(cli, &home, &path, web_listen(listen, port)?, false, true);
         }
         _ => (),
     }
-    if let Command::Daemon {
-        once_now, health, ..
-    } = cli.command
-    {
-        return daemon::serve(cli, &home, &path, once_now, health);
+    if let Command::Daemon { health, .. } = cli.command {
+        return daemon::serve(cli, &home, &path, health);
     }
     if let Command::Config {
         action: Some(ConfigCmd::Init(i)),
