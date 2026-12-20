@@ -7,6 +7,7 @@ export type Data = Record<string, any>
 export const page = signal("登录"),
   tick = signal(0),
   busy = signal(false),
+  busyLabel = signal("正在处理…"),
   dirty = signal(false)
 export type ToastKind = "info" | "success" | "error"
 export interface ToastItem {
@@ -62,8 +63,10 @@ export function say(text: string, bad = false, kind?: ToastKind) {
   toasts.update((list) => [...list.slice(-3), { id, text: msg, kind: level }])
   setTimeout(() => dismissToast(id), level === "error" ? 6500 : 4500)
 }
-export async function act(fn: () => any) {
+export async function act(fn: () => any, label = "正在处理…") {
   if (busy()) return
+  ;(globalThis as any).document?.activeElement?.blur?.()
+  busyLabel.set(label)
   busy.set(true)
   say("")
   try {
@@ -72,6 +75,7 @@ export async function act(fn: () => any) {
     say(e instanceof Error ? e.message : String(e), true)
   } finally {
     busy.set(false)
+    busyLabel.set("正在处理…")
   }
 }
 export async function api(path: string, body?: any, method?: string) {
@@ -289,5 +293,5 @@ export function diagnostics(id = "", onSuccess?: () => void) {
     )
     if (onSuccess) onSuccess()
     refresh()
-  })
+  }, "正在测试连接…")
 }

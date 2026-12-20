@@ -413,7 +413,7 @@ function verifyAccount() {
         ? tf("通过验证 {0}(uid:{1})", r.username, r.user_id)
         : tf("通过验证 uid:{0}", r.user_id),
     )
-  })
+  }, "正在验证账号…")
 }
 function clientsSignature(): string {
   return JSON.stringify(clients())

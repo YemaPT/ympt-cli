@@ -18,6 +18,7 @@ import {
   ask,
   dirty,
   busy,
+  busyLabel,
   button,
   configure,
   dismissToast,
@@ -121,33 +122,49 @@ function login() {
       m.username = session.username
       m.defaultPassword = session.defaultPassword
       await load(true)
-    })
+    }, "正在登录…")
   }
   return (
     <View class="flex-1 items-center justify-center px-5 bg-slate-100 dark:bg-slate-950">
-      <View class={panel + " w-full max-w-[430px] p-7 gap-5"}>
-        <View class={row}>
-          <Image src={logo} class="w-12 h-12" />
-          <Text class={"text-xl font-bold " + ink}>YMPT</Text>
+      <View class={panel + " w-full max-w-[430px] p-7 gap-5 relative"}>
+        <View
+          style={busy() ? { pointerEvents: "none" } : undefined}
+          class={"gap-5" + (busy() ? " opacity-55" : "")}
+          accessibilityState={{ busy: busy(), disabled: busy() }}
+        >
+          <View class={row}>
+            <Image src={logo} class="w-12 h-12" />
+            <Text class={"text-xl font-bold " + ink}>YMPT</Text>
+          </View>
+          {heading("登录管理台", "使用此设备的管理账号登录。")}
+          <Input
+            class={input}
+            placeholder={t("用户名")}
+            accessibilityLabel={t("用户名")}
+            onChange={(e) => (username = e.value)}
+          />
+          <Input
+            class={input}
+            masked
+            placeholder={t("密码")}
+            accessibilityLabel={t("密码")}
+            autoComplete="off"
+            onChange={(e) => (password = e.value)}
+            onSubmit={submit}
+          />
+          {button("登录", submit, "primary")}
         </View>
-        {heading("登录管理台", "使用此设备的管理账号登录。")}
-        <Input
-          class={input}
-          placeholder={t("用户名")}
-          accessibilityLabel={t("用户名")}
-          onChange={(e) => (username = e.value)}
-        />
-        <Input
-          class={input}
-          masked
-          placeholder={t("密码")}
-          accessibilityLabel={t("密码")}
-          autoComplete="off"
-          onChange={(e) => (password = e.value)}
-          onSubmit={submit}
-        />
-        {button("登录", submit, "primary")}
-        {busy() ? <Text class={muted}>{t("正在处理…")}</Text> : null}
+        {busy() ? (
+          <View
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 30 }}
+            class="rounded-2xl bg-white/55 dark:bg-slate-900/55 items-center justify-center cursor-wait"
+          >
+            <View class="flex-row items-center gap-2.5 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg">
+              <View class="w-4 h-4 rounded-full border-2 border-teal-600 border-t-transparent animate-spin" />
+              <Text class={"text-sm font-medium " + ink}>{t(busyLabel())}</Text>
+            </View>
+          </View>
+        ) : null}
       </View>
     </View>
   )
@@ -322,7 +339,26 @@ function workspace() {
                 <Text class="text-amber-600">{t("新配置未通过在线检查，正在使用上次有效配置。")}</Text>
               ) : null,
             )}
-            {render(() => content(page()))}
+            <View class="relative">
+              <View
+                style={busy() ? { pointerEvents: "none" } : undefined}
+                class={busy() ? "opacity-55" : ""}
+                accessibilityState={{ busy: busy(), disabled: busy() }}
+              >
+                {render(() => content(page()))}
+              </View>
+              {busy() ? (
+                <View
+                  style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 30 }}
+                  class="rounded-2xl bg-white/50 dark:bg-slate-950/50 items-center justify-center cursor-wait"
+                >
+                  <View class="flex-row items-center gap-2.5 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg">
+                    <View class="w-4 h-4 rounded-full border-2 border-teal-600 border-t-transparent animate-spin" />
+                    <Text class={"text-sm font-medium " + ink}>{t(busyLabel())}</Text>
+                  </View>
+                </View>
+              ) : null}
+            </View>
           </View>
         </Scroll>
       )}
